@@ -72,3 +72,12 @@ GCPI_VALUES: Dict[EnclosureClassification, Tuple[float, float]] = {
 
 # ASCE 7-22 Table 26.9-1 Note 1 exponent coefficient for elevation z_e in feet
 KE_ELEVATION_COEFFICIENT_FT: float = 0.0000362
+
+# Default design criteria for typical enclosed building structures on flat terrain
+# Risk Category II (ASCE 7-22 Table 1.5-1), Enclosed (Section 26.2),
+# K_zt = 1.0 (Section 26.8), conservative K_e = 1.0 (Table 26.9-1 Note 2)
+DEFAULT_RISK_CATEGORY: RiskCategory = RiskCategory.II
+DEFAULT_ENCLOSURE_CLASSIFICATION: EnclosureClassification = EnclosureClassification.ENCLOSED
+DEFAULT_K_ZT: float = 1.0
+DEFAULT_CONSERVATIVE_KE: bool = True
+DEFAULT_STRUCTURE_TYPE: WindStructureType = WindStructureType.BUILDINGS

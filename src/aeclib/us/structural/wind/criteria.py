@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from .constants import (
+    DEFAULT_CONSERVATIVE_KE,
+    DEFAULT_ENCLOSURE_CLASSIFICATION,
+    DEFAULT_K_ZT,
+    DEFAULT_RISK_CATEGORY,
+    DEFAULT_STRUCTURE_TYPE,
     GCPI_VALUES,
     KD_VALUES,
     KE_ELEVATION_COEFFICIENT_FT,
@@ -116,7 +121,7 @@ def get_kd(structure_type: WindStructureType = WindStructureType.BUILDINGS) -> D
     }
 
 
-def calc_ke(elevation_ft: float, conservative: bool = False) -> Dict[str, Any]:
+def calc_ke(elevation_ft: Optional[float] = None, conservative: bool = False) -> Dict[str, Any]:
     """
     Calculate the Ground Elevation Factor (K_e) from ground elevation above sea level.
 
@@ -125,21 +130,24 @@ def calc_ke(elevation_ft: float, conservative: bool = False) -> Dict[str, Any]:
     - ASCE 7-22 Table 26.9-1
 
     Args:
-        elevation_ft: Ground elevation above sea level in feet (z_e).
+        elevation_ft: Ground elevation above sea level in feet (z_e). Optional when conservative is True.
         conservative: If True, return the permitted conservative factor of 1.00.
 
     Returns:
         Dictionary with "value", "elevation_ft", and "conservative" keys.
     """
-    z_e = float(elevation_ft)
     if conservative:
         # Conservative factor K_e = 1.00 permitted for all elevations (ASCE 7-22 Table 26.9-1 Note 2)
         return {
             "value": 1.0,
-            "elevation_ft": z_e,
+            "elevation_ft": float(elevation_ft) if elevation_ft is not None else None,
             "conservative": True,
         }
 
+    if elevation_ft is None:
+        raise ValueError("elevation_ft is required when conservative is False.")
+
+    z_e = float(elevation_ft)
     # K_e = exp(-0.0000362 * z_e) for z_e in feet (ASCE 7-22 Table 26.9-1 Note 1)
     value = round(math.exp(-KE_ELEVATION_COEFFICIENT_FT * z_e), 4)
     return {
@@ -173,13 +181,13 @@ def get_gcpi(enclosure_classification: EnclosureClassification) -> Dict[str, Any
 
 def build_wind_criteria(
     basic_wind_speed_mph: float,
-    risk_category: RiskCategory,
     exposure_category: ExposureCategory,
-    enclosure_classification: EnclosureClassification = EnclosureClassification.ENCLOSED,
-    elevation_ft: float = 0.0,
-    conservative_ke: bool = True,
-    k_zt: float = 1.0,
-    structure_type: WindStructureType = WindStructureType.BUILDINGS,
+    risk_category: Optional[RiskCategory] = None,
+    enclosure_classification: Optional[EnclosureClassification] = None,
+    elevation_ft: Optional[float] = None,
+    conservative_ke: bool = DEFAULT_CONSERVATIVE_KE,
+    k_zt: Optional[float] = None,
+    structure_type: Optional[WindStructureType] = None,
 ) -> Dict[str, Any]:
     """
     Validate and assemble site wind design criteria parameters.
@@ -195,13 +203,13 @@ def build_wind_criteria(
 
     Args:
         basic_wind_speed_mph: Basic wind speed V (3-second gust at 33 ft, Exposure C) in mph.
-        risk_category: Building risk category.
         exposure_category: Surface roughness exposure category.
-        enclosure_classification: Building enclosure classification.
-        elevation_ft: Site elevation above sea level in feet.
+        risk_category: Building risk category (defaults to Risk Category II when omitted).
+        enclosure_classification: Building enclosure classification (defaults to enclosed when omitted).
+        elevation_ft: Site elevation above sea level in feet (optional when conservative_ke is True).
         conservative_ke: Whether to apply the conservative K_e = 1.00 factor.
-        k_zt: Topographic factor K_zt (must be >= 1.0).
-        structure_type: Structure classification for K_d lookup.
+        k_zt: Topographic factor K_zt (defaults to 1.0 when omitted; must be >= 1.0).
+        structure_type: Structure classification for K_d lookup (defaults to buildings when omitted).
 
     Returns:
         Dictionary of normalized wind design criteria parameters.
@@ -210,22 +218,25 @@ def build_wind_criteria(
     if speed <= 0:
         raise ValueError(f"basic_wind_speed_mph must be positive, got {basic_wind_speed_mph}.")
 
-    # Topographic factor K_zt cannot be less than 1.0 (ASCE 7-22 Section 26.8)
-    topo = float(k_zt)
+    # Topographic factor K_zt defaults to 1.0 and cannot be less than 1.0 (ASCE 7-22 Section 26.8)
+    topo = DEFAULT_K_ZT if k_zt is None else float(k_zt)
     if topo < 1.0:
         raise ValueError(f"k_zt must be >= 1.0, got {k_zt}.")
 
-    risk = validate_risk_category(risk_category)
+    risk = validate_risk_category(DEFAULT_RISK_CATEGORY if risk_category is None else risk_category)
     exposure = validate_exposure_category(exposure_category)
-    kd_res = get_kd(structure_type)
+    enclosure = DEFAULT_ENCLOSURE_CLASSIFICATION if enclosure_classification is None else enclosure_classification
+    st = DEFAULT_STRUCTURE_TYPE if structure_type is None else structure_type
+
+    kd_res = get_kd(st)
     ke_res = calc_ke(elevation_ft, conservative=conservative_ke)
-    gcpi_res = get_gcpi(enclosure_classification)
+    gcpi_res = get_gcpi(enclosure)
 
     return {
         "basic_wind_speed_mph": speed,
         "risk_category": risk.value,
         "exposure_category": exposure.value,
-        "site_elevation_ft": float(elevation_ft),
+        "site_elevation_ft": ke_res["elevation_ft"],
         "k_d": kd_res["value"],
         "k_e": ke_res["value"],
         "k_zt": topo,

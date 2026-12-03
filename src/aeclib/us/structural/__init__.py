@@ -23,6 +23,11 @@ from .load_combinations import (
     get_load_combinations,
 )
 from .wind import (
+    DEFAULT_CONSERVATIVE_KE,
+    DEFAULT_ENCLOSURE_CLASSIFICATION,
+    DEFAULT_K_ZT,
+    DEFAULT_RISK_CATEGORY,
+    DEFAULT_STRUCTURE_TYPE,
     EnclosureClassification,
     ExposureCategory,
     RiskCategory,

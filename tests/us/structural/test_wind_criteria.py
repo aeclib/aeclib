@@ -98,6 +98,14 @@ def test_calc_ke_conservative():
     assert result["elevation_ft"] == 5280.0
     assert result["conservative"] is True
 
+    # Elevation may be omitted when using conservative K_e
+    omitted = calc_ke(None, conservative=True)
+    assert omitted["value"] == 1.0
+    assert omitted["elevation_ft"] is None
+
+    with pytest.raises(ValueError):
+        calc_ke(None, conservative=False)
+
 
 @pytest.mark.parametrize(
     "enclosure,expected_pos,expected_neg",
@@ -153,6 +161,25 @@ def test_build_wind_criteria_non_conservative_and_topography():
     assert result["gc_pi_neg"] == -0.55
 
 
+def test_build_wind_criteria_partial_inputs_use_defaults():
+    result = build_wind_criteria(
+        basic_wind_speed_mph=98.0,
+        exposure_category="B",
+    )
+    assert result == {
+        "basic_wind_speed_mph": 98.0,
+        "risk_category": "II",
+        "exposure_category": "B",
+        "site_elevation_ft": None,
+        "k_d": 0.85,
+        "k_e": 1.0,
+        "k_zt": 1.0,
+        "enclosure_classification": "enclosed",
+        "gc_pi_pos": 0.18,
+        "gc_pi_neg": -0.18,
+    }
+
+
 def test_build_wind_criteria_bounds():
     with pytest.raises(ValueError):
         build_wind_criteria(basic_wind_speed_mph=0.0, risk_category="II", exposure_category="B")
@@ -162,3 +189,6 @@ def test_build_wind_criteria_bounds():
 
     with pytest.raises(ValueError):
         build_wind_criteria(basic_wind_speed_mph=100.0, risk_category="II", exposure_category="B", k_zt=0.95)
+
+    with pytest.raises(ValueError):
+        build_wind_criteria(basic_wind_speed_mph=100.0, exposure_category="B", conservative_ke=False)
