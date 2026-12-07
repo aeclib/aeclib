@@ -8,6 +8,7 @@ from .constants import (
     GCPI_VALUES,
     KD_VALUES,
     KE_ELEVATION_COEFFICIENT_FT,
+    MIN_SHELTERED_K_ZT,
     EnclosureClassification,
     ExposureCategory,
     RiskCategory,
@@ -16,8 +17,10 @@ from .constants import (
 from .criteria import (
     build_wind_criteria,
     calc_ke,
+    get_exposure_category,
     get_gcpi,
     get_kd,
+    get_kzt,
     validate_enclosure_classification,
     validate_exposure_category,
     validate_risk_category,
