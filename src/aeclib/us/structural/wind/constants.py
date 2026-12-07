@@ -81,3 +81,6 @@ DEFAULT_ENCLOSURE_CLASSIFICATION: EnclosureClassification = EnclosureClassificat
 DEFAULT_K_ZT: float = 1.0
 DEFAULT_CONSERVATIVE_KE: bool = True
 DEFAULT_STRUCTURE_TYPE: WindStructureType = WindStructureType.BUILDINGS
+
+# Minimum topographic factor when sheltered valley contours are adopted (ROH Ch. 16 Fig. 1609.3.3)
+MIN_SHELTERED_K_ZT: float = 0.9

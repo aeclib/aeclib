@@ -7,8 +7,10 @@ from aeclib.us.structural.wind import (
     WindStructureType,
     build_wind_criteria,
     calc_ke,
+    get_exposure_category,
     get_gcpi,
     get_kd,
+    get_kzt,
     validate_enclosure_classification,
     validate_exposure_category,
     validate_risk_category,
@@ -192,3 +194,58 @@ def test_build_wind_criteria_bounds():
 
     with pytest.raises(ValueError):
         build_wind_criteria(basic_wind_speed_mph=100.0, exposure_category="B", conservative_ke=False)
+
+
+def test_build_wind_criteria_topographic_sheltering():
+    result = build_wind_criteria(
+        basic_wind_speed_mph=105.0,
+        exposure_category="B",
+        k_zt=0.94,
+        allow_topographic_sheltering=True,
+    )
+    assert result["k_zt"] == 0.94
+
+    with pytest.raises(ValueError):
+        build_wind_criteria(
+            basic_wind_speed_mph=105.0,
+            exposure_category="B",
+            k_zt=0.85,
+            allow_topographic_sheltering=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "lat,lon,expected_interp,expected_rounded_up",
+    [
+        (21.33162, -157.87052, 1.34, 1.4),  # Kalihi
+        (21.3069, -157.8583, 1.19, 1.2),  # Downtown Honolulu
+        (21.3972, -157.7394, 1.1, 1.1),  # Kailua (exact contour)
+        (21.5928, -158.1034, 1.12, 1.2),  # Haleiwa
+        (21.4022, -157.7945, 1.36, 1.4),  # Kaneohe
+    ],
+)
+def test_get_kzt_honolulu_coordinates(lat, lon, expected_interp, expected_rounded_up):
+    assert get_kzt(lat, lon) == pytest.approx(expected_interp, abs=1e-6)
+    assert get_kzt(lat, lon, round_up=True) == pytest.approx(expected_rounded_up, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "lat,lon,expected_exposure",
+    [
+        (21.33162, -157.87052, ExposureCategory.B),  # Kalihi
+        (21.3972, -157.7394, ExposureCategory.C),  # Kailua (Coastal C -> C)
+        (21.5928, -158.1034, ExposureCategory.D),  # Haleiwa
+    ],
+)
+def test_get_exposure_category_honolulu_coordinates(lat, lon, expected_exposure):
+    assert get_exposure_category(lat, lon) == expected_exposure
+
+
+def test_coordinate_lookups_outside_supported_boundaries():
+    # Unmapped mainland coordinate (Seattle, WA)
+    assert get_kzt(47.6062, -122.3321) is None
+    assert get_exposure_category(47.6062, -122.3321) is None
+
+    # Open ocean (nodata)
+    assert get_kzt(21.20, -158.00) is None
+    assert get_exposure_category(21.20, -158.00) is None

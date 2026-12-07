@@ -1,7 +1,17 @@
 from __future__ import annotations
 
+import json
 import math
-from typing import Any, Dict, Optional
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from aeclib.utils.raster import (
+    parse_utm_epsg,
+    sample_categorical_grid,
+    sample_continuous_grid,
+    wgs84_to_utm,
+)
 
 from .constants import (
     DEFAULT_CONSERVATIVE_KE,
@@ -12,11 +22,38 @@ from .constants import (
     GCPI_VALUES,
     KD_VALUES,
     KE_ELEVATION_COEFFICIENT_FT,
+    MIN_SHELTERED_K_ZT,
     EnclosureClassification,
     ExposureCategory,
     RiskCategory,
     WindStructureType,
 )
+
+_WIND_DATA_DIR = Path(__file__).parent / "data"
+
+
+@lru_cache(maxsize=1)
+def _load_grid_datasets() -> Tuple[Tuple[Path, Dict[str, Any]], ...]:
+    """Load all registered spatial wind grid metadata files under wind/data/."""
+    if not _WIND_DATA_DIR.exists():
+        return ()
+    datasets: List[Tuple[Path, Dict[str, Any]]] = []
+    for meta_path in sorted(_WIND_DATA_DIR.rglob("metadata.json")):
+        with meta_path.open("r", encoding="utf-8") as handle:
+            datasets.append((meta_path.parent, json.load(handle)))
+    return tuple(datasets)
+
+
+def _find_matching_dataset(lat: float, lon: float) -> Optional[Tuple[Path, Dict[str, Any], float, float]]:
+    """Find the first registered grid dataset covering (lat, lon) and return projected (E, N)."""
+    for data_dir, meta in _load_grid_datasets():
+        min_lon, min_lat, max_lon, max_lat = meta["bbox_wgs84"]
+        if not (min_lon <= lon <= max_lon and min_lat <= lat <= max_lat):
+            continue
+        zone, northern = parse_utm_epsg(meta["crs"])
+        easting, northing = wgs84_to_utm(lon, lat, zone, northern)
+        return data_dir, meta, easting, northing
+    return None
 
 
 def validate_risk_category(risk_category: RiskCategory) -> RiskCategory:
@@ -179,6 +216,94 @@ def get_gcpi(enclosure_classification: EnclosureClassification) -> Dict[str, Any
     }
 
 
+def get_kzt(lat: float, lon: float, round_up: bool = False) -> Optional[float]:
+    """
+    Retrieve the Wind Topographic Factor (K_zt) for a geographic coordinate when covered
+    by an embedded regional lookup grid.
+
+    Applicable to:
+    - ASCE 7-22 Section 26.8
+    - Revised Ordinances of Honolulu Chapter 16 Section 1609.3.3
+
+    Args:
+        lat: WGS84 latitude in decimal degrees.
+        lon: WGS84 longitude in decimal degrees.
+        round_up: If True, round up to the next contour interval instead of returning the
+            interpolated value.
+
+    Returns:
+        Topographic factor K_zt as a float, or None if coordinates fall outside supported
+        lookup boundaries.
+    """
+    match = _find_matching_dataset(float(lat), float(lon))
+    if match is None:
+        return None
+    data_dir, meta, easting, northing = match
+    grid_spec = meta.get("kzt")
+    if not grid_spec:
+        return None
+
+    value = sample_continuous_grid(
+        png_path=data_dir / grid_spec["file"],
+        bounds_projected=grid_spec["bounds_projected"],
+        easting=easting,
+        northing=northing,
+        scale=float(grid_spec.get("scale", 0.01)),
+        nodata=int(grid_spec.get("nodata", 0)),
+    )
+    if value is None:
+        return None
+
+    if round_up:
+        step = float(grid_spec.get("contour_step", 0.1))
+        max_v = float(grid_spec.get("max_value", value))
+        rounded = math.ceil((value - 1e-9) / step) * step
+        return round(min(max_v, rounded), 2)
+
+    return value
+
+
+def get_exposure_category(lat: float, lon: float) -> Optional[ExposureCategory]:
+    """
+    Retrieve the surface roughness Exposure Category for a geographic coordinate when
+    covered by an embedded regional lookup grid.
+
+    Applicable to:
+    - ASCE 7-22 Section 26.7.3
+    - Revised Ordinances of Honolulu Chapter 16 Section 1609
+
+    Args:
+        lat: WGS84 latitude in decimal degrees.
+        lon: WGS84 longitude in decimal degrees.
+
+    Returns:
+        ExposureCategory enum member, or None if coordinates fall outside supported
+        lookup boundaries.
+    """
+    match = _find_matching_dataset(float(lat), float(lon))
+    if match is None:
+        return None
+    data_dir, meta, easting, northing = match
+    grid_spec = meta.get("exposure")
+    if not grid_spec:
+        return None
+
+    code = sample_categorical_grid(
+        png_path=data_dir / grid_spec["file"],
+        bounds_projected=grid_spec["bounds_projected"],
+        easting=easting,
+        northing=northing,
+        nodata=int(grid_spec.get("nodata", 0)),
+    )
+    if code is None:
+        return None
+
+    label = grid_spec.get("classes", {}).get(str(code))
+    if label is None:
+        return None
+    return validate_exposure_category(label)
+
+
 def build_wind_criteria(
     basic_wind_speed_mph: float,
     exposure_category: ExposureCategory,
@@ -188,6 +313,7 @@ def build_wind_criteria(
     conservative_ke: bool = DEFAULT_CONSERVATIVE_KE,
     k_zt: Optional[float] = None,
     structure_type: Optional[WindStructureType] = None,
+    allow_topographic_sheltering: bool = False,
 ) -> Dict[str, Any]:
     """
     Validate and assemble site wind design criteria parameters.
@@ -200,6 +326,7 @@ def build_wind_criteria(
     - ASCE 7-22 Section 26.8
     - ASCE 7-22 Table 26.9-1
     - ASCE 7-22 Table 26.13-1
+    - Revised Ordinances of Honolulu Chapter 16 Section 1609.3.3
 
     Args:
         basic_wind_speed_mph: Basic wind speed V (3-second gust at 33 ft, Exposure C) in mph.
@@ -208,8 +335,10 @@ def build_wind_criteria(
         enclosure_classification: Building enclosure classification (defaults to enclosed when omitted).
         elevation_ft: Site elevation above sea level in feet (optional when conservative_ke is True).
         conservative_ke: Whether to apply the conservative K_e = 1.00 factor.
-        k_zt: Topographic factor K_zt (defaults to 1.0 when omitted; must be >= 1.0).
+        k_zt: Topographic factor K_zt (defaults to 1.0 when omitted; must be >= 1.0 unless
+            allow_topographic_sheltering is True, which permits >= 0.9).
         structure_type: Structure classification for K_d lookup (defaults to buildings when omitted).
+        allow_topographic_sheltering: Permit locally adopted sheltered K_zt contours down to 0.9.
 
     Returns:
         Dictionary of normalized wind design criteria parameters.
@@ -218,10 +347,12 @@ def build_wind_criteria(
     if speed <= 0:
         raise ValueError(f"basic_wind_speed_mph must be positive, got {basic_wind_speed_mph}.")
 
-    # Topographic factor K_zt defaults to 1.0 and cannot be less than 1.0 (ASCE 7-22 Section 26.8)
+    # Topographic factor K_zt defaults to 1.0; generic ASCE 7-22 Sec. 26.8 requires >= 1.0,
+    # while adopted local wind-tunnel contour maps (e.g., ROH Ch. 16 Fig. 1609.3.3) extend down to 0.9.
+    min_kzt = MIN_SHELTERED_K_ZT if allow_topographic_sheltering else DEFAULT_K_ZT
     topo = DEFAULT_K_ZT if k_zt is None else float(k_zt)
-    if topo < 1.0:
-        raise ValueError(f"k_zt must be >= 1.0, got {k_zt}.")
+    if topo < min_kzt:
+        raise ValueError(f"k_zt must be >= {min_kzt}, got {k_zt}.")
 
     risk = validate_risk_category(DEFAULT_RISK_CATEGORY if risk_category is None else risk_category)
     exposure = validate_exposure_category(exposure_category)

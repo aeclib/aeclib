@@ -34,6 +34,9 @@ classifiers = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+aeclib = ["**/*.png", "**/*.json"]
+
 [tool.ruff]
 # Target Python 3.9
 target-version = "py39"
