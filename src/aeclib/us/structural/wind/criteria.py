@@ -6,6 +6,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from aeclib.us.common.constants import (
+    DEFAULT_RISK_CATEGORY,
+    IbcEdition,
+    RiskCategory,
+    validate_risk_category,
+)
+from aeclib.us.structural.constants import AsceEdition, resolve_asce_edition
 from aeclib.utils.raster import (
     parse_utm_epsg,
     sample_categorical_grid,
@@ -17,7 +24,6 @@ from .constants import (
     DEFAULT_CONSERVATIVE_KE,
     DEFAULT_ENCLOSURE_CLASSIFICATION,
     DEFAULT_K_ZT,
-    DEFAULT_RISK_CATEGORY,
     DEFAULT_STRUCTURE_TYPE,
     GCPI_VALUES,
     KD_VALUES,
@@ -25,7 +31,6 @@ from .constants import (
     MIN_SHELTERED_K_ZT,
     EnclosureClassification,
     ExposureCategory,
-    RiskCategory,
     WindStructureType,
 )
 
@@ -54,29 +59,6 @@ def _find_matching_dataset(lat: float, lon: float) -> Optional[Tuple[Path, Dict[
         easting, northing = wgs84_to_utm(lon, lat, zone, northern)
         return data_dir, meta, easting, northing
     return None
-
-
-def validate_risk_category(risk_category: RiskCategory) -> RiskCategory:
-    """
-    Validate and normalize a building Risk Category.
-
-    Applicable to:
-    - ASCE 7-22 Table 1.5-1
-
-    Args:
-        risk_category: Building risk category (I, II, III, or IV).
-
-    Returns:
-        Normalized RiskCategory enum member.
-    """
-    if isinstance(risk_category, RiskCategory):
-        return risk_category
-    normalized = str(risk_category).strip().upper()
-    try:
-        return RiskCategory(normalized)
-    except ValueError as exc:
-        valid = ", ".join(item.value for item in RiskCategory)
-        raise ValueError(f"Invalid risk_category '{risk_category}'. Expected one of: {valid}.") from exc
 
 
 def validate_exposure_category(exposure_category: ExposureCategory) -> ExposureCategory:
@@ -158,21 +140,36 @@ def get_kd(structure_type: WindStructureType = WindStructureType.BUILDINGS) -> D
     }
 
 
-def calc_ke(elevation_ft: Optional[float] = None, conservative: bool = False) -> Dict[str, Any]:
+def calc_ke(
+    elevation_ft: Optional[float] = None,
+    conservative: bool = False,
+    edition: Optional[AsceEdition | IbcEdition | str] = None,
+) -> Dict[str, Any]:
     """
     Calculate the Ground Elevation Factor (K_e) from ground elevation above sea level.
 
     Applicable to:
-    - ASCE 7-22 Section 26.9
-    - ASCE 7-22 Table 26.9-1
+    - ASCE 7-10 Section 26.9 (no elevation reduction factor; K_e = 1.0)
+    - ASCE 7-16 Section 26.9 & Table 26.9-1
+    - ASCE 7-22 Section 26.9 & Table 26.9-1
 
     Args:
         elevation_ft: Ground elevation above sea level in feet (z_e). Optional when conservative is True.
         conservative: If True, return the permitted conservative factor of 1.00.
+        edition: Standard edition (ASCE 7-10 fixes K_e = 1.0 regardless of elevation).
 
     Returns:
         Dictionary with "value", "elevation_ft", and "conservative" keys.
     """
+    resolved_edition = resolve_asce_edition(edition)
+    if resolved_edition == AsceEdition.ASCE_7_10:
+        # Ground elevation factor K_e was introduced in ASCE 7-16; ASCE 7-10 uses 1.0.
+        return {
+            "value": 1.0,
+            "elevation_ft": float(elevation_ft) if elevation_ft is not None else None,
+            "conservative": True,
+        }
+
     if conservative:
         # Conservative factor K_e = 1.00 permitted for all elevations (ASCE 7-22 Table 26.9-1 Note 2)
         return {
@@ -185,7 +182,7 @@ def calc_ke(elevation_ft: Optional[float] = None, conservative: bool = False) ->
         raise ValueError("elevation_ft is required when conservative is False.")
 
     z_e = float(elevation_ft)
-    # K_e = exp(-0.0000362 * z_e) for z_e in feet (ASCE 7-22 Table 26.9-1 Note 1)
+    # K_e = exp(-0.0000362 * z_e) for z_e in feet (ASCE 7-16/22 Table 26.9-1 Note 1)
     value = round(math.exp(-KE_ELEVATION_COEFFICIENT_FT * z_e), 4)
     return {
         "value": value,
