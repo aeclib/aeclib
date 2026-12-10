@@ -49,6 +49,23 @@ class RoofType(str, Enum):
     MONOSLOPE = "monoslope"
 
 
+class WindProcedure(str, Enum):
+    """ASCE 7 MWFRS analytical wind load procedures."""
+
+    DIRECTIONAL = "directional"
+    ENVELOPE = "envelope"
+
+
+class EnvelopeLoadCase(str, Enum):
+    """Basic wind load cases for the low-rise Envelope Procedure per ASCE 7 Figure 28.3-1."""
+
+    CASE_A = "A"
+    CASE_B = "B"
+
+
+# Default MWFRS analytical procedure
+DEFAULT_WIND_PROCEDURE: WindProcedure = WindProcedure.DIRECTIONAL
+
 # Velocity pressure constant (0.00256 in Imperial units, ASCE 7-10/16/22 Eq. 26.10-1)
 VELOCITY_PRESSURE_CONSTANT_IMPERIAL: float = 0.00256
 
@@ -57,6 +74,60 @@ DEFAULT_GUST_EFFECT_FACTOR: float = 0.85
 
 # Minimum height z for MWFRS velocity pressure exposure coefficient K_z (ASCE 7 Table 26.10-1)
 MWFRS_KZ_MIN_HEIGHT_FT: float = 15.0
+
+# Minimum height z for Exposure B Case 1 under Envelope Procedure (ASCE 7-10 Table 28.3-1; ASCE 7-16 Table 26.10-1)
+ENVELOPE_KZ_EXPOSURE_B_MIN_HEIGHT_FT: float = 30.0
+
+# Low-rise building eligibility mean roof height limit (ASCE 7-10/16/22 Section 26.2)
+ENVELOPE_MAX_MEAN_ROOF_HEIGHT_FT: float = 60.0
+
+# Edge-strip width "a" geometry factors (ASCE 7-10 Fig. 28.4-1; ASCE 7-16/22 Fig. 28.3-1)
+ENVELOPE_EDGE_STRIP_LEAST_DIM_FACTOR: float = 0.10
+ENVELOPE_EDGE_STRIP_HEIGHT_FACTOR: float = 0.40
+ENVELOPE_EDGE_STRIP_MIN_LEAST_DIM_FACTOR: float = 0.04
+ENVELOPE_EDGE_STRIP_MIN_FT: float = 3.0
+
+# Torsional load case reduced-zone pressure factor and one-story exemption height (ASCE 7 Fig. 28.3-1 Note 5)
+ENVELOPE_TORSIONAL_FACTOR: float = 0.25
+ENVELOPE_TORSIONAL_EXEMPT_HEIGHT_FT: float = 30.0
+
+# Minimum design wind pressures for low-rise MWFRS (ASCE 7-10 Sec. 28.4.4; ASCE 7-16/22 Sec. 28.3.4)
+ENVELOPE_MIN_WALL_PRESSURE_PSF: float = 16.0
+ENVELOPE_MIN_ROOF_PRESSURE_PSF: float = 8.0
+
+# Envelope Procedure Load Case A (GC_pf) roof-angle breakpoints in degrees
+# ASCE 7-10 Fig. 28.4-1; ASCE 7-16 & ASCE 7-22 Fig. 28.3-1
+ENVELOPE_CASE_A_THETA_BREAKPOINTS: Tuple[float, ...] = (0.0, 5.0, 20.0, 30.0, 45.0, 90.0)
+
+# Envelope Procedure Load Case A external pressure coefficients (GC_pf) by building surface zone
+# ASCE 7-10 Fig. 28.4-1; ASCE 7-16 & ASCE 7-22 Fig. 28.3-1
+ENVELOPE_CASE_A_GCPF: Dict[str, Tuple[float, ...]] = {
+    "1": (0.40, 0.40, 0.53, 0.56, 0.56, 0.56),
+    "2": (-0.69, -0.69, -0.69, 0.21, 0.21, 0.56),
+    "3": (-0.37, -0.37, -0.48, -0.43, -0.43, -0.37),
+    "4": (-0.29, -0.29, -0.43, -0.37, -0.37, -0.37),
+    "1E": (0.61, 0.61, 0.80, 0.69, 0.69, 0.69),
+    "2E": (-1.07, -1.07, -1.07, 0.27, 0.27, 0.69),
+    "3E": (-0.53, -0.53, -0.69, -0.53, -0.53, -0.48),
+    "4E": (-0.43, -0.43, -0.64, -0.48, -0.48, -0.48),
+}
+
+# Envelope Procedure Load Case B external pressure coefficients (GC_pf) for all roof angles (0..90 deg)
+# ASCE 7-10 Fig. 28.4-1; ASCE 7-16 & ASCE 7-22 Fig. 28.3-1
+ENVELOPE_CASE_B_GCPF: Dict[str, float] = {
+    "1": -0.45,
+    "2": -0.69,
+    "3": -0.37,
+    "4": -0.45,
+    "5": 0.40,
+    "6": -0.29,
+    "1E": -0.48,
+    "2E": -1.07,
+    "3E": -0.53,
+    "4E": -0.48,
+    "5E": 0.61,
+    "6E": -0.43,
+}
 
 # Edition-specific K_z power-law leading factor:
 # K_z = factor * (z / z_g) ** (2 / alpha)

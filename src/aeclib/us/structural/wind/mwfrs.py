@@ -12,6 +12,8 @@ from .constants import (
     DEFAULT_GUST_EFFECT_FACTOR,
     DEFAULT_K_ZT,
     DEFAULT_STRUCTURE_TYPE,
+    DEFAULT_WIND_PROCEDURE,
+    ENVELOPE_KZ_EXPOSURE_B_MIN_HEIGHT_FT,
     KZ_FORMULA_FACTOR,
     KZ_TERRAIN_CONSTANTS,
     MWFRS_KZ_MIN_HEIGHT_FT,
@@ -24,6 +26,7 @@ from .constants import (
     EnclosureClassification,
     ExposureCategory,
     RoofType,
+    WindProcedure,
 )
 from .criteria import (
     build_wind_criteria,
@@ -83,6 +86,31 @@ def _validate_roof_type(roof_type: RoofType | str) -> RoofType:
         raise ValueError(f"Invalid roof_type '{roof_type}'. Expected one of: {valid}.") from exc
 
 
+def validate_wind_procedure(procedure: WindProcedure | str) -> WindProcedure:
+    """
+    Validate and normalize an MWFRS wind load procedure identifier.
+
+    Applicable to:
+    - ASCE 7-10 Chapters 27 & 28
+    - ASCE 7-16 Chapters 27 & 28
+    - ASCE 7-22 Chapters 27 & 28
+
+    Args:
+        procedure: Wind load procedure ("directional" or "envelope").
+
+    Returns:
+        Normalized WindProcedure enum member.
+    """
+    if isinstance(procedure, WindProcedure):
+        return procedure
+    normalized = str(procedure).strip().lower().replace("-", "_").replace(" ", "_")
+    try:
+        return WindProcedure(normalized)
+    except ValueError as exc:
+        valid = ", ".join(item.value for item in WindProcedure)
+        raise ValueError(f"Invalid procedure '{procedure}'. Expected one of: {valid}.") from exc
+
+
 def calc_mean_roof_height(
     eave_height_ft: float,
     roof_type: RoofType | str = RoofType.FLAT,
@@ -136,12 +164,13 @@ def calc_kz(
     height_ft: float,
     exposure_category: ExposureCategory | str,
     edition: Optional[AsceEdition | IbcEdition | str] = None,
+    procedure: WindProcedure | str = DEFAULT_WIND_PROCEDURE,
 ) -> Dict[str, Any]:
     """
     Calculate the MWFRS Velocity Pressure Exposure Coefficient (K_z or K_h).
 
     Applicable to:
-    - ASCE 7-10 Table 27.3-1 & Table 26.9-1
+    - ASCE 7-10 Table 27.3-1, Table 28.3-1 & Table 26.9-1
     - ASCE 7-16 Table 26.10-1 & Table 26.11-1
     - ASCE 7-22 Table 26.10-1 & Table 26.11-1
 
@@ -149,9 +178,11 @@ def calc_kz(
         height_ft: Height z above ground level in feet.
         exposure_category: Surface roughness exposure category (B, C, or D).
         edition: ASCE 7 edition or IBC alias (defaults to ASCE 7-22).
+        procedure: MWFRS wind procedure ("directional" or "envelope"). Under ASCE 7-10 and
+            ASCE 7-16, the Envelope Procedure applies Case 1 Exposure B minimum height (30 ft).
 
     Returns:
-        Dictionary with value, height_ft, effective_height_ft, exposure_category, and edition.
+        Dictionary with value, height_ft, effective_height_ft, exposure_category, edition, and procedure.
     """
     z = float(height_ft)
     if z < 0:
@@ -159,11 +190,23 @@ def calc_kz(
 
     exp = validate_exposure_category(exposure_category)
     ed = resolve_asce_edition(edition)
+    proc = validate_wind_procedure(procedure)
 
     alpha, z_g = KZ_TERRAIN_CONSTANTS[ed][exp]
     factor = KZ_FORMULA_FACTOR[ed]
-    # Enforce lower bound z >= 15 ft and upper cap z <= z_g (ASCE 7 Table 26.10-1 Notes)
-    z_eff = min(max(z, MWFRS_KZ_MIN_HEIGHT_FT), z_g)
+    # ASCE 7-10 Table 28.3-1 & ASCE 7-16 Table 26.10-1 Case 1 apply z >= 30 ft for Exposure B
+    # under the Envelope Procedure; ASCE 7-22 Table 26.10-1 unified all cases to z >= 15 ft.
+    if (
+        proc == WindProcedure.ENVELOPE
+        and exp == ExposureCategory.B
+        and ed in (AsceEdition.ASCE_7_10, AsceEdition.ASCE_7_16)
+    ):
+        min_height_ft = ENVELOPE_KZ_EXPOSURE_B_MIN_HEIGHT_FT
+    else:
+        min_height_ft = MWFRS_KZ_MIN_HEIGHT_FT
+
+    # Enforce lower bound z >= min_height_ft and upper cap z <= z_g (ASCE 7 Table 26.10-1 Notes)
+    z_eff = min(max(z, min_height_ft), z_g)
     k_z = factor * ((z_eff / z_g) ** (2.0 / alpha))
 
     return {
@@ -172,6 +215,7 @@ def calc_kz(
         "effective_height_ft": round(z_eff, 4),
         "exposure_category": exp.value,
         "edition": ed.value,
+        "procedure": proc.value,
         "alpha": alpha,
         "z_g_ft": z_g,
         "formula_factor": factor,
@@ -186,12 +230,13 @@ def calc_qz(
     k_zt: float = 1.0,
     k_e: float = 1.0,
     edition: Optional[AsceEdition | IbcEdition | str] = None,
+    procedure: WindProcedure | str = DEFAULT_WIND_PROCEDURE,
 ) -> Dict[str, Any]:
     """
     Calculate the Velocity Pressure (q_z) at height z in pounds per square foot (psf).
 
     Applicable to:
-    - ASCE 7-10 Section 27.3.2 & Eq. 27.3-1
+    - ASCE 7-10 Section 27.3.2 & Eq. 27.3-1; Section 28.3.2 & Eq. 28.3-1
     - ASCE 7-16 Section 26.10.2 & Eq. 26.10-1
     - ASCE 7-22 Section 26.10.2 & Eq. 26.10-1
 
@@ -203,6 +248,7 @@ def calc_qz(
         k_zt: Topographic factor K_zt.
         k_e: Ground elevation factor K_e (forced to 1.0 under ASCE 7-10).
         edition: ASCE 7 edition or IBC alias (defaults to ASCE 7-22).
+        procedure: MWFRS wind procedure ("directional" or "envelope").
 
     Returns:
         Dictionary with q_z_psf, k_z, effective k_e, and inputs.
@@ -212,7 +258,8 @@ def calc_qz(
         raise ValueError(f"basic_wind_speed_mph must be positive, got {basic_wind_speed_mph}.")
 
     ed = resolve_asce_edition(edition)
-    kz_res = calc_kz(height_ft, exposure_category, edition=ed)
+    proc = validate_wind_procedure(procedure)
+    kz_res = calc_kz(height_ft, exposure_category, edition=ed, procedure=proc)
     eff_ke = 1.0 if ed == AsceEdition.ASCE_7_10 else float(k_e)
 
     # q_z = 0.00256 * K_z * K_zt * K_d * K_e * V^2 (ASCE 7 Eq. 26.10-1)
@@ -226,6 +273,7 @@ def calc_qz(
         "k_e": eff_ke,
         "height_ft": kz_res["height_ft"],
         "edition": ed.value,
+        "procedure": proc.value,
     }
 
 
@@ -406,15 +454,17 @@ def calc_wind_level_loads(
     edition: Optional[AsceEdition | IbcEdition | str] = None,
     load_factor: float = 1.0,
     wind_normal_to_ridge: bool = True,
+    procedure: WindProcedure | str = DEFAULT_WIND_PROCEDURE,
 ) -> Dict[str, Any]:
     """
-    Calculate MWFRS directional wind pressures, per-level lateral forces, across-width line loads,
-    and reconciled Base Shear (V = sum of elevated level lateral forces).
+    Calculate MWFRS wind pressures, per-level lateral forces, across-width line loads,
+    and reconciled Base Shear (V = sum of elevated level lateral forces) using either
+    the Directional Procedure or the low-rise Envelope Procedure.
 
     Applicable to:
-    - ASCE 7-10 Chapters 26 & 27 (Directional Procedure)
-    - ASCE 7-16 Chapters 26 & 27 (Directional Procedure)
-    - ASCE 7-22 Chapters 26 & 27 (Directional Procedure)
+    - ASCE 7-10 Chapters 26, 27 & 28 (Directional & Envelope Procedures)
+    - ASCE 7-16 Chapters 26, 27 & 28 (Directional & Envelope Procedures)
+    - ASCE 7-22 Chapters 26, 27 & 28 (Directional & Envelope Procedures)
     - IBC 2015 / 2018 / 2021 / 2024 Section 1609
 
     Args:
@@ -431,15 +481,38 @@ def calc_wind_level_loads(
         elevation_ft: Site elevation above sea level in feet.
         conservative_ke: If True, use conservative K_e = 1.0.
         k_zt: Topographic factor K_zt (defaults to 1.0).
-        gust_factor: Rigid-building gust-effect factor G (defaults to 0.85).
+        gust_factor: Rigid-building gust-effect factor G (Directional Procedure only; defaults to 0.85).
         edition: ASCE 7 edition or IBC alias (defaults to ASCE 7-22).
         load_factor: Load combination factor applied to wind effects (e.g., 1.0 LRFD or 0.6 ASD).
         wind_normal_to_ridge: True when wind blows normal to the roof ridge.
+        procedure: MWFRS analytical procedure ("directional" or "envelope"; defaults to "directional").
 
     Returns:
         Dictionary containing criteria, geometry, surface pressures, vertical profile,
         per-level lateral loads, reconciled base shear, and non-blocking advisories.
     """
+    proc = validate_wind_procedure(procedure)
+    if proc == WindProcedure.ENVELOPE:
+        from .envelope import calc_envelope_wind_loads
+
+        return calc_envelope_wind_loads(
+            story_heights_ft=story_heights_ft,
+            length_parallel_ft=length_parallel_ft,
+            width_perpendicular_ft=width_perpendicular_ft,
+            basic_wind_speed_mph=basic_wind_speed_mph,
+            exposure_category=exposure_category,
+            risk_category=risk_category,
+            enclosure_classification=enclosure_classification,
+            roof_type=roof_type,
+            roof_pitch_deg=roof_pitch_deg,
+            parapet_height_ft=parapet_height_ft,
+            elevation_ft=elevation_ft,
+            conservative_ke=conservative_ke,
+            k_zt=k_zt,
+            edition=edition,
+            load_factor=load_factor,
+            wind_normal_to_ridge=wind_normal_to_ridge,
+        )
     heights = [float(h) for h in story_heights_ft]
     if not heights or any(h <= 0 for h in heights):
         raise ValueError("story_heights_ft must contain at least one positive story height.")
@@ -667,6 +740,7 @@ def calc_wind_level_loads(
         )
 
     return {
+        "procedure": WindProcedure.DIRECTIONAL.value,
         "edition": ed.value,
         "load_factor": factor,
         "criteria": criteria,
