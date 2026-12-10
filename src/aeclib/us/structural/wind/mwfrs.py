@@ -408,6 +408,59 @@ def get_roof_cp(
     }
 
 
+def calc_parapet_wind_load(
+    q_p_psf: float,
+    parapet_height_ft: float,
+    load_factor: float = 1.0,
+) -> Dict[str, float]:
+    """
+    Calculate combined windward and leeward parapet wind pressures and horizontal line load.
+
+    Applicable to:
+    - ASCE 7-10 Section 27.4.5 & Section 28.4.2
+    - ASCE 7-16 Section 27.3.4 & Section 28.3.2
+    - ASCE 7-22 Section 27.3.4 & Section 28.3.2
+
+    Args:
+        q_p_psf: Velocity pressure q_p evaluated at the top of the parapet in psf.
+        parapet_height_ft: Parapet height above eave in feet.
+        load_factor: Load combination factor applied to wind effects (e.g., 1.0 LRFD or 0.6 ASD).
+
+    Returns:
+        Dictionary with windward_psf, leeward_psf, net_lateral_psf, and line_load_plf.
+    """
+    q_p = float(q_p_psf)
+    parapet_h = float(parapet_height_ft)
+    factor = float(load_factor)
+    if q_p < 0:
+        raise ValueError(f"q_p_psf must be non-negative, got {q_p_psf}.")
+    if parapet_h < 0:
+        raise ValueError(f"parapet_height_ft must be non-negative, got {parapet_height_ft}.")
+    if factor <= 0:
+        raise ValueError(f"load_factor must be positive, got {load_factor}.")
+
+    if parapet_h == 0.0 or q_p == 0.0:
+        return {
+            "windward_psf": 0.0,
+            "leeward_psf": 0.0,
+            "net_lateral_psf": 0.0,
+            "line_load_plf": 0.0,
+        }
+
+    # Combined parapet pressures: windward GC_pn = +1.5, leeward GC_pn = -1.0 (ASCE 7 Sec. 27.3.4 / 28.3.2)
+    windward_psf = q_p * PARAPET_WINDWARD_GCPN * factor
+    leeward_psf = q_p * PARAPET_LEEWARD_GCPN * factor
+    net_lateral_psf = q_p * (PARAPET_WINDWARD_GCPN + abs(PARAPET_LEEWARD_GCPN)) * factor
+    line_load_plf = net_lateral_psf * parapet_h
+
+    return {
+        "windward_psf": round(windward_psf, 4),
+        "leeward_psf": round(leeward_psf, 4),
+        "net_lateral_psf": round(net_lateral_psf, 4),
+        "line_load_plf": round(line_load_plf, 4),
+    }
+
+
 def _integrate_windward_wall_pressure_plf(
     z_low: float,
     z_high: float,
@@ -588,9 +641,9 @@ def calc_wind_level_loads(
     parapet_force_plf = 0.0
     if parapet_h > 0:
         qp_res = calc_qz(v, eave_h + parapet_h, exp, k_d=k_d, k_zt=k_zt_val, k_e=k_e, edition=ed)
-        # Combined net lateral parapet pressure = windward (+1.5) + leeward suction magnitude (1.0)
-        parapet_net_psf = qp_res["q_z_psf"] * (PARAPET_WINDWARD_GCPN + abs(PARAPET_LEEWARD_GCPN))
-        parapet_force_plf = parapet_net_psf * parapet_h
+        parapet_res = calc_parapet_wind_load(qp_res["q_z_psf"], parapet_h)
+        parapet_net_psf = parapet_res["net_lateral_psf"]
+        parapet_force_plf = parapet_res["line_load_plf"]
 
     # Projected horizontal roof thrust on sloped roofs (wind normal to ridge, theta >= 10 deg)
     # Uses governing positive-drag combination of windward & leeward slopes projected onto vertical rise.

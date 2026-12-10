@@ -10,8 +10,14 @@ from aeclib.us.structural.wind import (
     RoofType,
     WindProcedure,
     calc_end_zone_width_a,
+    calc_envelope_level_forces,
+    calc_envelope_minimum_load,
+    calc_envelope_pressures,
+    calc_envelope_roof_thrust,
+    calc_envelope_torsional_loads,
     calc_envelope_wind_loads,
     calc_kz,
+    calc_parapet_wind_load,
     calc_qz,
     calc_wind_level_loads,
     get_envelope_gcpf,
@@ -412,3 +418,90 @@ def test_envelope_eligibility_enforcement_and_no_code_citations_in_runtime_strin
     assert soft["eligibility"]["eligible"] is False
     for adv in soft["advisories"]:
         assert not re.search(r"\b(ASCE|IBC|Table|Section|Fig\.?|Chapter)\b", adv["message"], re.IGNORECASE)
+
+
+def test_atomic_parapet_and_envelope_primitives():
+    # Standalone parapet calculation (shared by Directional & Envelope)
+    parapet = calc_parapet_wind_load(q_p_psf=30.0, parapet_height_ft=4.0, load_factor=1.0)
+    assert parapet["windward_psf"] == 45.0
+    assert parapet["leeward_psf"] == -30.0
+    assert parapet["net_lateral_psf"] == 75.0
+    assert parapet["line_load_plf"] == 300.0
+    assert calc_parapet_wind_load(30.0, 0.0)["line_load_plf"] == 0.0
+
+    # Standalone zone pressures: p = q_h * [(GC_pf) - (GC_pi)]
+    press = calc_envelope_pressures(q_h_psf=25.0, roof_pitch_deg=0.0, load_case="A", gc_pi_pos=0.18, gc_pi_neg=-0.18)
+    assert press["zones"]["1"]["external_psf"] == pytest.approx(10.0, abs=0.01)
+    assert press["zones"]["1"]["with_pos_gcpi_psf"] == pytest.approx(5.5, abs=0.01)
+    assert press["zones"]["1"]["with_neg_gcpi_psf"] == pytest.approx(14.5, abs=0.01)
+    assert press["wall_net_interior_zone_psf"] == pytest.approx(25.0 * (0.40 - (-0.29)), abs=1e-4)
+    assert press["wall_net_end_zone_psf"] == pytest.approx(25.0 * (0.61 - (-0.43)), abs=1e-4)
+
+    # Standalone roof thrust: 20 deg non-MRF clamped to 0, MRF negative, 35 deg positive
+    thrust_20_non_mrf = calc_envelope_roof_thrust(
+        q_h_psf=25.0,
+        roof_rise_ft=10.0,
+        width_perpendicular_ft=80.0,
+        end_zone_width_ft=12.0,
+        roof_type="gable",
+        roof_pitch_deg=20.0,
+        is_moment_resisting_frame=False,
+    )
+    assert thrust_20_non_mrf["total_force_kips"] == 0.0
+    assert thrust_20_non_mrf["projected_vertical_area_ft2"] == 800.0
+
+    thrust_20_mrf = calc_envelope_roof_thrust(
+        q_h_psf=25.0,
+        roof_rise_ft=10.0,
+        width_perpendicular_ft=80.0,
+        end_zone_width_ft=12.0,
+        roof_type="gable",
+        roof_pitch_deg=20.0,
+        is_moment_resisting_frame=True,
+    )
+    assert thrust_20_mrf["total_force_kips"] < 0.0
+
+    thrust_35 = calc_envelope_roof_thrust(
+        q_h_psf=25.0,
+        roof_rise_ft=10.0,
+        width_perpendicular_ft=80.0,
+        end_zone_width_ft=12.0,
+        roof_type="gable",
+        roof_pitch_deg=35.0,
+    )
+    assert thrust_35["end_zone_line_load_plf"] == pytest.approx(25.0 * (0.27 - (-0.53)) * 10.0, abs=0.05)
+    assert thrust_35["interior_zone_line_load_plf"] == pytest.approx(25.0 * (0.21 - (-0.43)) * 10.0, abs=0.05)
+
+    # Standalone minimum wind load (16 psf wall + 8 psf roof projection)
+    min_load = calc_envelope_minimum_load(
+        story_heights_ft=[12.0, 12.0],
+        width_perpendicular_ft=80.0,
+        roof_projected_area_ft2=400.0,
+    )
+    expected_min_kips = (18.0 * 80.0 * 16.0 + 400.0 * 8.0) / 1000.0
+    assert min_load["base_shear_kips"] == pytest.approx(expected_min_kips, abs=1e-4)
+
+    # Standalone story force distribution and torsional moment
+    lvl_forces = calc_envelope_level_forces(
+        story_heights_ft=[12.0, 12.0],
+        width_perpendicular_ft=80.0,
+        end_zone_width_ft=12.0,
+        wall_net_end_zone_psf=30.0,
+        wall_net_interior_zone_psf=20.0,
+    )
+    # Total elevated wall height = 18 ft: 12 ft * 30*18 + 68 ft * 20*18 = 6480 + 24480 = 30960 lb = 30.96 kips
+    assert lvl_forces["base_shear_kips"] == pytest.approx(30.96, abs=1e-4)
+
+    # Torsional uniform-load sanity check: exact moment = 0.09375 * w * W^2
+    tors = calc_envelope_torsional_loads(
+        width_perpendicular_ft=100.0,
+        end_zone_width_ft=10.0,
+        end_zone_total_plf=200.0,
+        interior_zone_total_plf=200.0,
+        story_count=3,
+        mean_roof_height_ft=36.0,
+    )
+    assert tors["required"] is True
+    assert tors["full_half_force_kips"] == pytest.approx(10.0, abs=1e-4)
+    assert tors["reduced_half_force_kips"] == pytest.approx(2.5, abs=1e-4)
+    assert tors["net_torsional_moment_kip_ft"] == pytest.approx(0.09375 * 200.0 * (100.0 ** 2) / 1000.0, abs=1e-4)
