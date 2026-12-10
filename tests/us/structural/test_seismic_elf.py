@@ -8,7 +8,10 @@ from aeclib.us.structural.seismic import (
     calc_approx_period,
     calc_cs,
     calc_design_spectrum,
+    calc_seismic_base_shear,
     calc_seismic_level_loads,
+    calc_seismic_vertical_distribution,
+    calc_seismic_weights,
     calc_vertical_exponent_k,
     get_fa,
     get_fv,
@@ -164,3 +167,92 @@ def test_calc_seismic_level_loads_edition_diff():
     res_16 = calc_seismic_level_loads(**common, edition="ibc2018")
     # Site Class B F_a/F_v dropped from 1.0 in ASCE 7-10 to 0.9/0.8 in ASCE 7-16
     assert res_10["base_shear_kips"] > res_16["base_shear_kips"]
+
+
+def test_seismic_atomic_primitives():
+    # Standalone seismic weight calculation
+    w = calc_seismic_weights(
+        story_heights_ft=[12.0, 10.0, 10.0],
+        length_parallel_ft=60.0,
+        width_perpendicular_ft=40.0,
+        floor_dead_load_psf=25.0,
+        roof_dead_load_psf=15.0,
+        wall_dead_load_psf=15.0,
+    )
+    assert w["elevations_ft"] == [12.0, 22.0, 32.0]
+    assert w["total_weight_kips"] == pytest.approx(234.0, abs=1e-4)
+
+    # Standalone base shear V = C_s * W
+    v = calc_seismic_base_shear(c_s=0.12, total_weight_kips=234.0, load_factor=0.7)
+    assert v["unfactored_base_shear_kips"] == pytest.approx(28.08, abs=1e-4)
+    assert v["factored_base_shear_kips"] == pytest.approx(19.656, abs=1e-4)
+
+    # Standalone vertical distribution with and without building width
+    dist = calc_seismic_vertical_distribution(
+        story_weights_kips=[100.0, 100.0],
+        elevations_ft=[10.0, 20.0],
+        base_shear_kips=30.0,
+        k_exponent=1.0,
+    )
+    assert dist["levels"][0]["c_vx"] == pytest.approx(1.0 / 3.0, abs=1e-5)
+    assert dist["levels"][1]["c_vx"] == pytest.approx(2.0 / 3.0, abs=1e-5)
+    assert dist["levels"][0]["force_kips"] == pytest.approx(10.0, abs=1e-4)
+    assert dist["levels"][1]["force_kips"] == pytest.approx(20.0, abs=1e-4)
+    assert "line_load_plf" not in dist["levels"][0]
+
+    dist_w = calc_seismic_vertical_distribution(
+        story_weights_kips=[100.0, 100.0],
+        elevations_ft=[10.0, 20.0],
+        base_shear_kips=30.0,
+        k_exponent=1.0,
+        width_perpendicular_ft=50.0,
+    )
+    assert dist_w["levels"][1]["line_load_plf"] == pytest.approx(400.0, abs=0.01)
+    assert dist_w["base_shear_plf"] == pytest.approx(600.0, abs=0.01)
+
+
+def test_seismic_consumer_schema_and_benchmark_regression():
+    res = calc_seismic_level_loads(
+        story_heights_ft=[12.0, 10.0, 10.0],
+        length_parallel_ft=60.0,
+        width_perpendicular_ft=40.0,
+        s_s=1.0,
+        s_1=0.4,
+        site_class="D",
+        lfrs_type=LfrsType.WOOD_SHEAR,
+        edition="ibc2024",
+        load_factor=0.7,
+    )
+    assert sorted(res.keys()) == [
+        "advisories",
+        "approx_period_sec",
+        "base_shear_kips",
+        "base_shear_plf",
+        "cs",
+        "edition",
+        "importance_factor",
+        "k_exponent",
+        "levels",
+        "lfrs_type",
+        "load_factor",
+        "period_sec",
+        "r_factor",
+        "risk_category",
+        "sdc",
+        "spectrum",
+        "t_l_sec",
+        "total_weight_kips",
+        "unfactored_base_shear_kips",
+    ]
+    assert sorted(res["levels"][0].keys()) == [
+        "c_vx",
+        "elevation_ft",
+        "force_kips",
+        "label",
+        "level",
+        "line_load_plf",
+        "weight_kips",
+    ]
+    assert res["base_shear_kips"] == pytest.approx(18.4791, abs=1e-4)
+    assert res["base_shear_plf"] == pytest.approx(461.98, abs=0.02)
+    assert res["total_weight_kips"] == pytest.approx(234.0, abs=1e-4)

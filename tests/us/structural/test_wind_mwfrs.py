@@ -10,6 +10,9 @@ from aeclib.us.structural import (
 from aeclib.us.structural.wind import (
     ExposureCategory,
     RoofType,
+    calc_directional_level_forces,
+    calc_directional_pressures,
+    calc_directional_roof_thrust,
     calc_ke,
     calc_kz,
     calc_mean_roof_height,
@@ -174,3 +177,119 @@ def test_calc_wind_advisories():
     codes = {a["code"] for a in res["advisories"]}
     assert "height_over_100ft" in codes
     assert "tornado_load_check" in codes
+
+
+def test_directional_atomic_primitives():
+    # Standalone directional pressures
+    press = calc_directional_pressures(
+        q_h_psf=30.0,
+        length_parallel_ft=60.0,
+        width_perpendicular_ft=40.0,
+        mean_roof_height_ft=30.0,
+        roof_pitch_deg=20.0,
+        gust_factor=0.85,
+        load_factor=1.0,
+    )
+    assert press["windward_psf"] == pytest.approx(30.0 * 0.85 * 0.8, abs=1e-4)
+    assert press["leeward_psf"] == pytest.approx(30.0 * 0.85 * -0.4, abs=1e-4)
+    assert press["side_psf"] == pytest.approx(30.0 * 0.85 * -0.7, abs=1e-4)
+    assert press["internal_pos_psf"] == pytest.approx(30.0 * 0.18, abs=1e-4)
+
+    # Standalone sloped-roof horizontal thrust (gable vs flat)
+    thrust = calc_directional_roof_thrust(
+        q_h_psf=30.0,
+        roof_rise_ft=10.0,
+        mean_roof_height_ft=30.0,
+        length_parallel_ft=60.0,
+        width_perpendicular_ft=40.0,
+        roof_type=RoofType.GABLE,
+        roof_pitch_deg=20.0,
+    )
+    # At h/L=0.5, theta=20: windward_pos=0.0, leeward=-0.6 -> net=+0.6 -> 30*0.85*0.6 = 15.3 psf * 10 ft = 153 plf
+    assert thrust["governing_lateral_psf"] == pytest.approx(15.3, abs=1e-3)
+    assert thrust["line_load_plf"] == pytest.approx(153.0, abs=1e-2)
+    assert thrust["total_force_kips"] == pytest.approx(6.12, abs=1e-3)
+
+    flat_thrust = calc_directional_roof_thrust(
+        q_h_psf=30.0,
+        roof_rise_ft=0.0,
+        mean_roof_height_ft=30.0,
+        length_parallel_ft=60.0,
+        width_perpendicular_ft=40.0,
+        roof_type=RoofType.FLAT,
+    )
+    assert flat_thrust["line_load_plf"] == 0.0
+
+    # Standalone story force integration
+    lvl = calc_directional_level_forces(
+        story_heights_ft=[12.0, 10.0, 10.0],
+        width_perpendicular_ft=40.0,
+        basic_wind_speed_mph=115.0,
+        exposure_category="C",
+        q_h_psf=30.0,
+        leeward_cp=-0.4,
+        edition="ibc2024",
+    )
+    assert len(lvl["levels"]) == 3
+    assert lvl["base_shear_kips"] == round(sum(item["force_kips"] for item in lvl["levels"]), 4)
+
+
+def test_directional_consumer_schema_and_benchmark_regression():
+    res = calc_wind_level_loads(
+        story_heights_ft=[12.0, 10.0, 10.0],
+        length_parallel_ft=60.0,
+        width_perpendicular_ft=40.0,
+        basic_wind_speed_mph=115.0,
+        exposure_category="C",
+        roof_type=RoofType.GABLE,
+        roof_pitch_deg=20.0,
+        parapet_height_ft=3.0,
+        edition="ibc2024",
+        load_factor=0.6,
+    )
+    assert sorted(res.keys()) == [
+        "advisories",
+        "base_shear_kips",
+        "base_shear_plf",
+        "criteria",
+        "edition",
+        "geometry",
+        "ground_tributary",
+        "gust_factor",
+        "k_h",
+        "levels",
+        "load_factor",
+        "pressure_profile",
+        "procedure",
+        "q_h_psf",
+        "roof_cp",
+        "surface_pressures",
+        "wall_cp",
+    ]
+    assert sorted(res["levels"][0].keys()) == [
+        "elevation_ft",
+        "force_kips",
+        "k_z",
+        "label",
+        "leeward_psf",
+        "level",
+        "line_load_plf",
+        "q_z_psf",
+        "tributary_bottom_ft",
+        "tributary_top_ft",
+        "windward_psf",
+    ]
+    assert sorted(res["surface_pressures"].keys()) == [
+        "internal_neg_psf",
+        "internal_pos_psf",
+        "leeward_psf",
+        "parapet_net_psf",
+        "roof_leeward_psf",
+        "roof_windward_neg_psf",
+        "roof_windward_pos_psf",
+        "side_psf",
+        "windward_at_eave_psf",
+    ]
+    assert res["base_shear_kips"] == pytest.approx(26.1751, abs=1e-4)
+    assert res["base_shear_plf"] == pytest.approx(654.38, abs=0.02)
+    assert res["ground_tributary"] == {"z_top_ft": 6.0, "line_load_plf": 96.1, "force_kips": 3.844}
