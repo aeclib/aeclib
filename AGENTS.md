@@ -1,5 +1,22 @@
 # AGENTS.md — aeclib
 
+## Scope & Architectural Boundaries (Atomic Code Provisions Only)
+
+`aeclib` is a **geometry-agnostic, stateless building code logic layer**. Every public function must map to a specific code provision, table, equation, or eligibility rule — never to an application workflow or an assumed building geometry.
+
+- **In Scope (Code Primitives):**
+  - Regulatory table lookups, coefficients, thresholds, and eligibility checks (e.g., `K_z`, `q_z`, `C_p`, `GC_pf`, `a`, `F_a`/`F_v`, `SDC`, `C_s`, `k`, `C_vx`).
+  - Code equations that explicitly take a geometric scalar or ratio defined by the standard (e.g., `l_over_b`, `h_over_l`, `mean_roof_height_ft`, `least_horizontal_dim_ft`, `story_weights_kips`, `elevations_ft`).
+- **Out of Scope (Keep in Consumer Apps / Modelers):**
+  - **Assumed building shapes & area/weight takeoffs:** Do not compute floor areas (`L * B`), perimeters (`2*(L + B)`), roof-shape vertical projections (gable/hip triangles), or dead-load weight assemblies by assuming a rectangular box.
+  - **Tributary integration & statics:** Do not integrate pressures over half-story wall bands, split loads to grade vs. diaphragms, or convert forces to per-unit-width (`plf`) for a rectangular footprint.
+  - **End-to-end application orchestrators:** Do not add mega-wrapper functions that chain 10+ provisions around one consumer app's input schema, UI labels (e.g., `"Roof"` / `"Level 1"`), or product constraints (e.g., `"100 ft visualization scope"`).
+
+### Quick Litmus Test Before Adding a Function
+1. **Shape Test:** Does it assume the building is a rectangular box or has uniform story geometry? If yes, keep it in the consumer app.
+2. **Code-Input Test:** If a code equation requires a geometric value (like `W`, `L/B`, or `h`), accept that quantity directly rather than deriving it from assumed building dimensions.
+3. **Multi-Consumer Test:** Could a Revit plugin, an irregular-plan FEM solver, and a simple web calculator all call this function cleanly without fighting its assumptions?
+
 ## Building Code Provision & Table Citation Rules
 
 - **Docstrings (`Applicable to:` block):** Every public function must map to its governing standard **Title, Edition/Version, and Section/Table** using a concise `Applicable to:` list:
