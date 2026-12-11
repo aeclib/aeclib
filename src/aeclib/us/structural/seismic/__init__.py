@@ -20,8 +20,6 @@ from .elf import (
     calc_approx_period,
     calc_cs,
     calc_seismic_base_shear,
-    calc_seismic_level_loads,
     calc_seismic_vertical_distribution,
-    calc_seismic_weights,
     calc_vertical_exponent_k,
 )

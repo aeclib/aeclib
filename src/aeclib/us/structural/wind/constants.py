@@ -40,15 +40,6 @@ class WindStructureType(str, Enum):
     TRUSSED_TOWERS_OTHER = "trussed_towers_other"
 
 
-class RoofType(str, Enum):
-    """Supported building roof geometries for MWFRS lateral wind load evaluation."""
-
-    FLAT = "flat"
-    GABLE = "gable"
-    HIP = "hip"
-    MONOSLOPE = "monoslope"
-
-
 class WindProcedure(str, Enum):
     """ASCE 7 MWFRS analytical wind load procedures."""
 
