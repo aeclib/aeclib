@@ -25,6 +25,9 @@ The primary goal of `aeclib` is to validate designs, not to generate them.
 - **Minimalist Logging:** Use `logger.info` for informational logic path hints to user. Use `logger.error` for system/data errors. Do *not* use `logger.warning` preceding returning compliance failures; the `ComplianceResult` message is the authoritative report.
 - **Statelessness:** Rules must be implemented as pure, stateless functions. They take design facts as input and return a deterministic result.
 - **Direct Fact Validation:** Always validate the design fact (e.g., occupant count) directly against a calculated legal limit, rather than converting the design into a secondary metric (e.g., density).
+- **Geometry-Agnostic Inputs:** Accept the exact quantities required by a code equation (e.g., total seismic weight `W`, per-level weights `w_x`, aspect ratio `L/B`, mean roof height `h`) rather than deriving them inside `aeclib` from an assumed rectangular building model.
+- **No Tributary Takeoffs or App Orchestrators:** Tributary area integration, roof-shape vertical projections, dead-load takeoffs, and multi-chapter workflow wrappers belong in consuming applications (BIM plugins, FEM solvers, or web tools) that compose `aeclib`'s atomic primitives.
+- **Chapter Isolation (Nominal Loads Only):** Keep coefficient lookups (`get_*`) separate from single-element/single-surface code equations (`calc_*`), and return unfactored nominal loads from load-generation chapters (`W`, `E`, `L`). Apply LRFD/ASD load factors exclusively via Chapter 2 (`load_combinations`) or the consuming application.
 - **Mathematical Intuition:** Logic should be written to be as readable as possible, making intuitive sense to an architect.
 
 ### 2.2 API Style: The "Architect-Friendly" Interface

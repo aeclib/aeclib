@@ -1,17 +1,14 @@
 from __future__ import annotations
 
-import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from aeclib.us.common.constants import DEFAULT_RISK_CATEGORY, IbcEdition, RiskCategory
+from aeclib.us.common.constants import IbcEdition
 from aeclib.us.structural.constants import AsceEdition, resolve_asce_edition
 
 from .constants import (
-    DEFAULT_CONSERVATIVE_KE,
-    DEFAULT_ENCLOSURE_CLASSIFICATION,
     DEFAULT_GUST_EFFECT_FACTOR,
-    DEFAULT_K_ZT,
-    DEFAULT_STRUCTURE_TYPE,
+    DEFAULT_WIND_PROCEDURE,
+    ENVELOPE_KZ_EXPOSURE_B_MIN_HEIGHT_FT,
     KZ_FORMULA_FACTOR,
     KZ_TERRAIN_CONSTANTS,
     MWFRS_KZ_MIN_HEIGHT_FT,
@@ -21,15 +18,10 @@ from .constants import (
     WALL_LEEWARD_CP_POINTS,
     WALL_SIDE_CP,
     WALL_WINDWARD_CP,
-    EnclosureClassification,
     ExposureCategory,
-    RoofType,
+    WindProcedure,
 )
-from .criteria import (
-    build_wind_criteria,
-    calc_ke,
-    validate_exposure_category,
-)
+from .criteria import validate_exposure_category
 
 # Roof windward C_p table for wind normal to ridge (theta >= 10 deg) as (cp_neg, cp_pos)
 # ASCE 7-10 Fig. 27.4-1; ASCE 7-16 & ASCE 7-22 Fig. 27.3-1
@@ -72,25 +64,38 @@ def _interp_1d(x: float, xs: Sequence[float], ys: Sequence[float]) -> float:
     return float(ys[-1])
 
 
-def _validate_roof_type(roof_type: RoofType | str) -> RoofType:
-    if isinstance(roof_type, RoofType):
-        return roof_type
-    normalized = str(roof_type).strip().lower()
+def validate_wind_procedure(procedure: WindProcedure | str) -> WindProcedure:
+    """
+    Validate and normalize an MWFRS wind load procedure identifier.
+
+    Applicable to:
+    - ASCE 7-10 Chapters 27 & 28
+    - ASCE 7-16 Chapters 27 & 28
+    - ASCE 7-22 Chapters 27 & 28
+
+    Args:
+        procedure: Wind load procedure ("directional" or "envelope").
+
+    Returns:
+        Normalized WindProcedure enum member.
+    """
+    if isinstance(procedure, WindProcedure):
+        return procedure
+    normalized = str(procedure).strip().lower().replace("-", "_").replace(" ", "_")
     try:
-        return RoofType(normalized)
+        return WindProcedure(normalized)
     except ValueError as exc:
-        valid = ", ".join(item.value for item in RoofType)
-        raise ValueError(f"Invalid roof_type '{roof_type}'. Expected one of: {valid}.") from exc
+        valid = ", ".join(item.value for item in WindProcedure)
+        raise ValueError(f"Invalid procedure '{procedure}'. Expected one of: {valid}.") from exc
 
 
 def calc_mean_roof_height(
     eave_height_ft: float,
-    roof_type: RoofType | str = RoofType.FLAT,
     roof_pitch_deg: float = 0.0,
-    slope_run_ft: float = 0.0,
+    roof_rise_ft: float = 0.0,
 ) -> Dict[str, Any]:
     """
-    Calculate ridge height and mean roof height (h) for a building roof profile.
+    Calculate the code mean roof height (h) from eave height, roof angle, and roof rise.
 
     Applicable to:
     - ASCE 7-10 Section 26.2 (Mean Roof Height)
@@ -99,31 +104,30 @@ def calc_mean_roof_height(
 
     Args:
         eave_height_ft: Wall height from ground to eave in feet.
-        roof_type: Roof shape (flat, gable, hip, or monoslope).
-        roof_pitch_deg: Roof slope angle above horizontal in degrees.
-        slope_run_ft: Horizontal run from eave to ridge in feet.
+        roof_pitch_deg: Roof slope angle above horizontal in degrees (0 to 60).
+        roof_rise_ft: Vertical rise from eave to ridge in feet.
 
     Returns:
-        Dictionary with eave_height_ft, ridge_height_ft, roof_rise_ft, and mean_roof_height_ft.
+        Dictionary with eave_height_ft, ridge_height_ft, roof_rise_ft, roof_pitch_deg,
+        and mean_roof_height_ft.
     """
     eave = float(eave_height_ft)
     if eave <= 0:
         raise ValueError(f"eave_height_ft must be positive, got {eave_height_ft}.")
 
-    rt = _validate_roof_type(roof_type)
-    pitch = 0.0 if rt == RoofType.FLAT else float(roof_pitch_deg)
+    pitch = float(roof_pitch_deg)
     if not (0.0 <= pitch <= 60.0):
         raise ValueError(f"roof_pitch_deg must be between 0 and 60 degrees, got {roof_pitch_deg}.")
 
-    run = max(0.0, float(slope_run_ft))
-    rise = 0.0 if rt == RoofType.FLAT or pitch == 0.0 else run * math.tan(math.radians(pitch))
-    ridge = eave + rise
+    rise = float(roof_rise_ft)
+    if rise < 0:
+        raise ValueError(f"roof_rise_ft must be non-negative, got {roof_rise_ft}.")
 
+    ridge = eave + rise
     # For roof angles <= 10 degrees, mean roof height equals eave height (ASCE 7 Section 26.2)
     mean_h = eave if pitch <= 10.0 else eave + 0.5 * rise
 
     return {
-        "roof_type": rt.value,
         "roof_pitch_deg": round(pitch, 2),
         "eave_height_ft": round(eave, 4),
         "roof_rise_ft": round(rise, 4),
@@ -136,12 +140,13 @@ def calc_kz(
     height_ft: float,
     exposure_category: ExposureCategory | str,
     edition: Optional[AsceEdition | IbcEdition | str] = None,
+    procedure: WindProcedure | str = DEFAULT_WIND_PROCEDURE,
 ) -> Dict[str, Any]:
     """
     Calculate the MWFRS Velocity Pressure Exposure Coefficient (K_z or K_h).
 
     Applicable to:
-    - ASCE 7-10 Table 27.3-1 & Table 26.9-1
+    - ASCE 7-10 Table 27.3-1, Table 28.3-1 & Table 26.9-1
     - ASCE 7-16 Table 26.10-1 & Table 26.11-1
     - ASCE 7-22 Table 26.10-1 & Table 26.11-1
 
@@ -149,9 +154,11 @@ def calc_kz(
         height_ft: Height z above ground level in feet.
         exposure_category: Surface roughness exposure category (B, C, or D).
         edition: ASCE 7 edition or IBC alias (defaults to ASCE 7-22).
+        procedure: MWFRS wind procedure ("directional" or "envelope"). Under ASCE 7-10 and
+            ASCE 7-16, the Envelope Procedure applies Case 1 Exposure B minimum height (30 ft).
 
     Returns:
-        Dictionary with value, height_ft, effective_height_ft, exposure_category, and edition.
+        Dictionary with value, height_ft, effective_height_ft, exposure_category, edition, and procedure.
     """
     z = float(height_ft)
     if z < 0:
@@ -159,11 +166,23 @@ def calc_kz(
 
     exp = validate_exposure_category(exposure_category)
     ed = resolve_asce_edition(edition)
+    proc = validate_wind_procedure(procedure)
 
     alpha, z_g = KZ_TERRAIN_CONSTANTS[ed][exp]
     factor = KZ_FORMULA_FACTOR[ed]
-    # Enforce lower bound z >= 15 ft and upper cap z <= z_g (ASCE 7 Table 26.10-1 Notes)
-    z_eff = min(max(z, MWFRS_KZ_MIN_HEIGHT_FT), z_g)
+    # ASCE 7-10 Table 28.3-1 & ASCE 7-16 Table 26.10-1 Case 1 apply z >= 30 ft for Exposure B
+    # under the Envelope Procedure; ASCE 7-22 Table 26.10-1 unified all cases to z >= 15 ft.
+    if (
+        proc == WindProcedure.ENVELOPE
+        and exp == ExposureCategory.B
+        and ed in (AsceEdition.ASCE_7_10, AsceEdition.ASCE_7_16)
+    ):
+        min_height_ft = ENVELOPE_KZ_EXPOSURE_B_MIN_HEIGHT_FT
+    else:
+        min_height_ft = MWFRS_KZ_MIN_HEIGHT_FT
+
+    # Enforce lower bound z >= min_height_ft and upper cap z <= z_g (ASCE 7 Table 26.10-1 Notes)
+    z_eff = min(max(z, min_height_ft), z_g)
     k_z = factor * ((z_eff / z_g) ** (2.0 / alpha))
 
     return {
@@ -172,6 +191,7 @@ def calc_kz(
         "effective_height_ft": round(z_eff, 4),
         "exposure_category": exp.value,
         "edition": ed.value,
+        "procedure": proc.value,
         "alpha": alpha,
         "z_g_ft": z_g,
         "formula_factor": factor,
@@ -186,12 +206,13 @@ def calc_qz(
     k_zt: float = 1.0,
     k_e: float = 1.0,
     edition: Optional[AsceEdition | IbcEdition | str] = None,
+    procedure: WindProcedure | str = DEFAULT_WIND_PROCEDURE,
 ) -> Dict[str, Any]:
     """
     Calculate the Velocity Pressure (q_z) at height z in pounds per square foot (psf).
 
     Applicable to:
-    - ASCE 7-10 Section 27.3.2 & Eq. 27.3-1
+    - ASCE 7-10 Section 27.3.2 & Eq. 27.3-1; Section 28.3.2 & Eq. 28.3-1
     - ASCE 7-16 Section 26.10.2 & Eq. 26.10-1
     - ASCE 7-22 Section 26.10.2 & Eq. 26.10-1
 
@@ -203,6 +224,7 @@ def calc_qz(
         k_zt: Topographic factor K_zt.
         k_e: Ground elevation factor K_e (forced to 1.0 under ASCE 7-10).
         edition: ASCE 7 edition or IBC alias (defaults to ASCE 7-22).
+        procedure: MWFRS wind procedure ("directional" or "envelope").
 
     Returns:
         Dictionary with q_z_psf, k_z, effective k_e, and inputs.
@@ -212,7 +234,8 @@ def calc_qz(
         raise ValueError(f"basic_wind_speed_mph must be positive, got {basic_wind_speed_mph}.")
 
     ed = resolve_asce_edition(edition)
-    kz_res = calc_kz(height_ft, exposure_category, edition=ed)
+    proc = validate_wind_procedure(procedure)
+    kz_res = calc_kz(height_ft, exposure_category, edition=ed, procedure=proc)
     eff_ke = 1.0 if ed == AsceEdition.ASCE_7_10 else float(k_e)
 
     # q_z = 0.00256 * K_z * K_zt * K_d * K_e * V^2 (ASCE 7 Eq. 26.10-1)
@@ -226,6 +249,7 @@ def calc_qz(
         "k_e": eff_ke,
         "height_ft": kz_res["height_ft"],
         "edition": ed.value,
+        "procedure": proc.value,
     }
 
 
@@ -242,8 +266,8 @@ def get_wall_cp(
     - ASCE 7-22 Figure 27.3-1
 
     Args:
-        length_parallel_ft: Building horizontal dimension L parallel to wind direction in feet.
-        width_perpendicular_ft: Building horizontal dimension B perpendicular to wind direction in feet.
+        length_parallel_ft: Horizontal dimension L parallel to wind direction in feet.
+        width_perpendicular_ft: Horizontal dimension B perpendicular to wind direction in feet.
 
     Returns:
         Dictionary with windward, leeward, side C_p values and l_over_b ratio.
@@ -251,7 +275,7 @@ def get_wall_cp(
     length_l = float(length_parallel_ft)
     width_b = float(width_perpendicular_ft)
     if length_l <= 0 or width_b <= 0:
-        raise ValueError("Building plan dimensions must be positive.")
+        raise ValueError("Horizontal dimensions parallel and perpendicular to wind must be positive.")
 
     l_over_b = length_l / width_b
     xs = [pt[0] for pt in WALL_LEEWARD_CP_POINTS]
@@ -273,7 +297,7 @@ def get_roof_cp(
     wind_normal_to_ridge: bool = True,
 ) -> Dict[str, Any]:
     """
-    Calculate MWFRS external roof pressure coefficients (C_p) for flat, gable, hip, or monoslope roofs.
+    Calculate MWFRS external roof pressure coefficients (C_p) as a function of h/L and roof angle.
 
     Applicable to:
     - ASCE 7-10 Figure 27.4-1
@@ -282,7 +306,7 @@ def get_roof_cp(
 
     Args:
         mean_roof_height_ft: Mean roof height h in feet.
-        length_parallel_ft: Horizontal building dimension L parallel to wind direction in feet.
+        length_parallel_ft: Horizontal dimension L parallel to wind direction in feet.
         roof_pitch_deg: Roof slope angle in degrees.
         wind_normal_to_ridge: True when wind blows perpendicular to the roof ridge.
 
@@ -360,337 +384,93 @@ def get_roof_cp(
     }
 
 
-def _integrate_windward_wall_pressure_plf(
-    z_low: float,
-    z_high: float,
-    basic_wind_speed_mph: float,
-    exposure_category: ExposureCategory,
-    k_d: float,
-    k_zt: float,
-    k_e: float,
-    gust_factor: float,
-    edition: AsceEdition,
-    steps: int = 8,
-) -> float:
-    """Integrate windward external wall pressure q_z * G * C_p over [z_low, z_high] (returns plf)."""
-    if z_high <= z_low:
-        return 0.0
-    dz = (z_high - z_low) / steps
-    total_plf = 0.0
-    for i in range(steps):
-        z_a = z_low + i * dz
-        z_b = z_a + dz
-        q_a = calc_qz(basic_wind_speed_mph, z_a, exposure_category, k_d, k_zt, k_e, edition)["q_z_psf"]
-        q_b = calc_qz(basic_wind_speed_mph, z_b, exposure_category, k_d, k_zt, k_e, edition)["q_z_psf"]
-        p_a = q_a * gust_factor * WALL_WINDWARD_CP
-        p_b = q_b * gust_factor * WALL_WINDWARD_CP
-        total_plf += 0.5 * (p_a + p_b) * dz
-    return total_plf
-
-
-def calc_wind_level_loads(
-    story_heights_ft: Sequence[float],
-    length_parallel_ft: float,
-    width_perpendicular_ft: float,
-    basic_wind_speed_mph: float,
-    exposure_category: ExposureCategory | str,
-    risk_category: Optional[RiskCategory | str] = None,
-    enclosure_classification: Optional[EnclosureClassification | str] = None,
-    roof_type: RoofType | str = RoofType.FLAT,
-    roof_pitch_deg: float = 0.0,
-    parapet_height_ft: float = 0.0,
-    elevation_ft: Optional[float] = None,
-    conservative_ke: bool = DEFAULT_CONSERVATIVE_KE,
-    k_zt: Optional[float] = None,
-    gust_factor: float = DEFAULT_GUST_EFFECT_FACTOR,
-    edition: Optional[AsceEdition | IbcEdition | str] = None,
-    load_factor: float = 1.0,
-    wind_normal_to_ridge: bool = True,
-) -> Dict[str, Any]:
+def calc_parapet_wind_pressures(
+    q_p_psf: float,
+) -> Dict[str, float]:
     """
-    Calculate MWFRS directional wind pressures, per-level lateral forces, across-width line loads,
-    and reconciled Base Shear (V = sum of elevated level lateral forces).
+    Calculate nominal combined net parapet wind pressures using p_p = q_p * (GC_pn).
 
     Applicable to:
-    - ASCE 7-10 Chapters 26 & 27 (Directional Procedure)
-    - ASCE 7-16 Chapters 26 & 27 (Directional Procedure)
-    - ASCE 7-22 Chapters 26 & 27 (Directional Procedure)
-    - IBC 2015 / 2018 / 2021 / 2024 Section 1609
+    - ASCE 7-10 Section 27.4.5 & Section 28.4.2
+    - ASCE 7-16 Section 27.3.4 & Section 28.3.2
+    - ASCE 7-22 Section 27.3.4 & Section 28.3.2
 
     Args:
-        story_heights_ft: Sequence of story heights from ground to eave in feet.
-        length_parallel_ft: Building horizontal dimension L parallel to wind direction in feet.
-        width_perpendicular_ft: Building horizontal dimension B perpendicular to wind direction in feet.
-        basic_wind_speed_mph: Basic wind speed V in mph.
-        exposure_category: Surface roughness exposure category (B, C, or D).
-        risk_category: Building risk category (defaults to II).
-        enclosure_classification: Building enclosure classification (defaults to enclosed).
-        roof_type: Roof shape (flat, gable, hip, or monoslope).
-        roof_pitch_deg: Roof slope angle above horizontal in degrees.
-        parapet_height_ft: Parapet height above eave in feet.
-        elevation_ft: Site elevation above sea level in feet.
-        conservative_ke: If True, use conservative K_e = 1.0.
-        k_zt: Topographic factor K_zt (defaults to 1.0).
-        gust_factor: Rigid-building gust-effect factor G (defaults to 0.85).
-        edition: ASCE 7 edition or IBC alias (defaults to ASCE 7-22).
-        load_factor: Load combination factor applied to wind effects (e.g., 1.0 LRFD or 0.6 ASD).
-        wind_normal_to_ridge: True when wind blows normal to the roof ridge.
+        q_p_psf: Velocity pressure q_p evaluated at the top of the parapet in psf.
 
     Returns:
-        Dictionary containing criteria, geometry, surface pressures, vertical profile,
-        per-level lateral loads, reconciled base shear, and non-blocking advisories.
+        Dictionary with nominal windward_psf, leeward_psf, and net_lateral_psf.
     """
-    heights = [float(h) for h in story_heights_ft]
-    if not heights or any(h <= 0 for h in heights):
-        raise ValueError("story_heights_ft must contain at least one positive story height.")
+    q_p = float(q_p_psf)
+    if q_p < 0:
+        raise ValueError(f"q_p_psf must be non-negative, got {q_p_psf}.")
 
-    length_l = float(length_parallel_ft)
-    width_b = float(width_perpendicular_ft)
-    if length_l <= 0 or width_b <= 0:
-        raise ValueError("Building plan dimensions must be positive.")
+    if q_p == 0.0:
+        return {
+            "windward_psf": 0.0,
+            "leeward_psf": 0.0,
+            "net_lateral_psf": 0.0,
+        }
 
-    parapet_h = float(parapet_height_ft)
-    if parapet_h < 0:
-        raise ValueError(f"parapet_height_ft must be non-negative, got {parapet_height_ft}.")
-
-    factor = float(load_factor)
-    if factor <= 0:
-        raise ValueError(f"load_factor must be positive, got {load_factor}.")
-
-    ed = resolve_asce_edition(edition)
-    rt = _validate_roof_type(roof_type)
-    exp = validate_exposure_category(exposure_category)
-
-    # Validate base site criteria via existing aeclib criteria builder
-    ke_res = calc_ke(elevation_ft, conservative=conservative_ke, edition=ed)
-    criteria = build_wind_criteria(
-        basic_wind_speed_mph=basic_wind_speed_mph,
-        exposure_category=exp,
-        risk_category=DEFAULT_RISK_CATEGORY if risk_category is None else risk_category,  # type: ignore[arg-type]
-        enclosure_classification=(
-            DEFAULT_ENCLOSURE_CLASSIFICATION if enclosure_classification is None else enclosure_classification  # type: ignore[arg-type]
-        ),
-        elevation_ft=elevation_ft,
-        conservative_ke=True if ed == AsceEdition.ASCE_7_10 else conservative_ke,
-        k_zt=DEFAULT_K_ZT if k_zt is None else k_zt,
-        structure_type=DEFAULT_STRUCTURE_TYPE,
-    )
-    criteria["k_e"] = ke_res["value"]
-
-    eave_h = sum(heights)
-    # Horizontal slope run depends on roof shape and wind orientation
-    if rt == RoofType.FLAT:
-        slope_run = 0.0
-    elif rt == RoofType.MONOSLOPE:
-        slope_run = length_l if wind_normal_to_ridge else width_b
-    else:
-        # Gable and hip roofs rise over half the spanned dimension
-        slope_run = 0.5 * (length_l if wind_normal_to_ridge else width_b)
-
-    roof_geom = calc_mean_roof_height(eave_h, rt, roof_pitch_deg, slope_run)
-    mean_h = roof_geom["mean_roof_height_ft"]
-    roof_rise = roof_geom["roof_rise_ft"]
-
-    v = criteria["basic_wind_speed_mph"]
-    k_d = criteria["k_d"]
-    k_e = criteria["k_e"]
-    k_zt_val = criteria["k_zt"]
-    g = float(gust_factor)
-
-    qh_res = calc_qz(v, mean_h, exp, k_d=k_d, k_zt=k_zt_val, k_e=k_e, edition=ed)
-    q_h = qh_res["q_z_psf"]
-
-    wall_cp = get_wall_cp(length_l, width_b)
-    roof_cp = get_roof_cp(mean_h, length_l, roof_geom["roof_pitch_deg"], wind_normal_to_ridge=wind_normal_to_ridge)
-
-    # Constant external leeward wall suction and side wall suction (evaluated at q_h)
-    leeward_ext_psf = q_h * g * wall_cp["leeward"]  # negative (suction pulling leeward wall downwind)
-    side_ext_psf = q_h * g * wall_cp["side"]
-
-    # Net lateral pressure from leeward suction adds positively in the wind direction
-    leeward_lateral_psf = abs(leeward_ext_psf)
-
-    # Parapet horizontal thrust (evaluated at top of parapet q_p)
-    parapet_net_psf = 0.0
-    parapet_force_plf = 0.0
-    if parapet_h > 0:
-        qp_res = calc_qz(v, eave_h + parapet_h, exp, k_d=k_d, k_zt=k_zt_val, k_e=k_e, edition=ed)
-        # Combined net lateral parapet pressure = windward (+1.5) + leeward suction magnitude (1.0)
-        parapet_net_psf = qp_res["q_z_psf"] * (PARAPET_WINDWARD_GCPN + abs(PARAPET_LEEWARD_GCPN))
-        parapet_force_plf = parapet_net_psf * parapet_h
-
-    # Projected horizontal roof thrust on sloped roofs (wind normal to ridge, theta >= 10 deg)
-    # Uses governing positive-drag combination of windward & leeward slopes projected onto vertical rise.
-    roof_horiz_plf = 0.0
-    if roof_rise > 0 and roof_cp["mode"] == "normal_to_ridge":
-        # Net horizontal pressure across windward + leeward projected vertical area:
-        # Case A (windward_pos) vs Case B (windward_neg); take governing maximum downwind lateral thrust
-        case_pos_psf = q_h * g * (roof_cp["windward_pos"] - roof_cp["leeward"])
-        case_neg_psf = q_h * g * (roof_cp["windward_neg"] - roof_cp["leeward"])
-        governing_roof_lateral_psf = max(0.0, case_pos_psf, case_neg_psf)
-        if rt == RoofType.HIP:
-            # Hip roof projected vertical trapezoid area is reduced relative to full rectangular gable projection
-            hip_projection_ratio = max(0.5, 1.0 - (0.5 * slope_run / max(width_b, 1.0)))
-            roof_horiz_plf = governing_roof_lateral_psf * roof_rise * hip_projection_ratio
-        else:
-            roof_horiz_plf = governing_roof_lateral_psf * roof_rise
-
-    # Cumulative level elevations
-    elevations: List[float] = []
-    running_z = 0.0
-    for sh in heights:
-        running_z += sh
-        elevations.append(running_z)
-
-    # Ground-tributary half-story band [0, h_1 / 2] transfers directly to grade
-    z_grade_top = 0.5 * heights[0]
-    grade_ww_plf = _integrate_windward_wall_pressure_plf(0.0, z_grade_top, v, exp, k_d, k_zt_val, k_e, g, ed)
-    grade_lw_plf = leeward_lateral_psf * z_grade_top
-    grade_total_plf = (grade_ww_plf + grade_lw_plf) * factor
-    grade_force_kips = (grade_total_plf * width_b) / 1000.0
-
-    # Per-level lateral loads for elevated levels 1..N (roof is level N)
-    levels: List[Dict[str, Any]] = []
-    n_stories = len(heights)
-    for idx in range(n_stories):
-        lvl_num = idx + 1
-        z_lvl = elevations[idx]
-        z_bot = z_lvl - 0.5 * heights[idx]
-        z_top = eave_h if idx == n_stories - 1 else z_lvl + 0.5 * heights[idx + 1]
-
-        ww_plf = _integrate_windward_wall_pressure_plf(z_bot, z_top, v, exp, k_d, k_zt_val, k_e, g, ed)
-        lw_plf = leeward_lateral_psf * (z_top - z_bot)
-        extra_plf = (roof_horiz_plf + parapet_force_plf) if idx == n_stories - 1 else 0.0
-
-        unfactored_plf = ww_plf + lw_plf + extra_plf
-        factored_plf = unfactored_plf * factor
-        force_kips = (factored_plf * width_b) / 1000.0
-
-        qz_lvl = calc_qz(v, z_lvl, exp, k_d=k_d, k_zt=k_zt_val, k_e=k_e, edition=ed)
-        ww_psf_at_lvl = qz_lvl["q_z_psf"] * g * WALL_WINDWARD_CP * factor
-
-        levels.append(
-            {
-                "level": lvl_num,
-                "label": "Roof" if idx == n_stories - 1 else f"Level {lvl_num}",
-                "elevation_ft": round(z_lvl, 4),
-                "tributary_bottom_ft": round(z_bot, 4),
-                "tributary_top_ft": round(z_top, 4),
-                "k_z": qz_lvl["k_z"],
-                "q_z_psf": round(qz_lvl["q_z_psf"], 4),
-                "windward_psf": round(ww_psf_at_lvl, 4),
-                "leeward_psf": round(leeward_ext_psf * factor, 4),
-                "line_load_plf": round(factored_plf, 2),
-                "force_kips": round(force_kips, 4),
-            }
-        )
-
-    # Exact reconciliation: base_shear_kips is strictly the sum of elevated level lateral forces
-    base_shear_kips = round(sum(item["force_kips"] for item in levels), 4)
-    base_shear_plf = round((base_shear_kips * 1000.0) / width_b, 2)
-
-    # Vertical pressure profile samples for Elevation SVG plotting
-    sample_zs = sorted({0.0, min(15.0, eave_h), *elevations})
-    pressure_profile: List[Dict[str, Any]] = []
-    for z_sample in sample_zs:
-        qz_s = calc_qz(v, z_sample, exp, k_d=k_d, k_zt=k_zt_val, k_e=k_e, edition=ed)
-        ww_psf = qz_s["q_z_psf"] * g * WALL_WINDWARD_CP * factor
-        lw_psf = leeward_ext_psf * factor
-        pressure_profile.append(
-            {
-                "z_ft": round(z_sample, 4),
-                "k_z": qz_s["k_z"],
-                "q_z_psf": round(qz_s["q_z_psf"], 4),
-                "windward_psf": round(ww_psf, 2),
-                "leeward_psf": round(lw_psf, 2),
-                "net_lateral_psf": round(ww_psf + abs(lw_psf), 2),
-            }
-        )
-
-    # Internal pressure contributions (evaluated at q_h)
-    gc_pi_pos_psf = q_h * criteria["gc_pi_pos"] * factor
-    gc_pi_neg_psf = q_h * criteria["gc_pi_neg"] * factor
-
-    surface_pressures = {
-        "windward_at_eave_psf": round(pressure_profile[-1]["windward_psf"], 2),
-        "leeward_psf": round(leeward_ext_psf * factor, 2),
-        "side_psf": round(side_ext_psf * factor, 2),
-        "roof_windward_neg_psf": round(q_h * g * roof_cp["windward_neg"] * factor, 2),
-        "roof_windward_pos_psf": round(q_h * g * roof_cp["windward_pos"] * factor, 2),
-        "roof_leeward_psf": round(q_h * g * roof_cp["leeward"] * factor, 2),
-        "parapet_net_psf": round(parapet_net_psf * factor, 2),
-        "internal_pos_psf": round(gc_pi_pos_psf, 2),
-        "internal_neg_psf": round(gc_pi_neg_psf, 2),
-    }
-
-    # Non-blocking engineering advisories (no code section numbers in runtime strings)
-    advisories: List[Dict[str, str]] = []
-    if mean_h > 100.0:
-        advisories.append(
-            {
-                "code": "height_over_100ft",
-                "severity": "warning",
-                "message": "Mean roof height exceeds the 100 ft low/mid-rise visualization scope.",
-            }
-        )
-    elif mean_h > 60.0:
-        advisories.append(
-            {
-                "code": "height_over_60ft",
-                "severity": "info",
-                "message": (
-                    "Mean roof height exceeds the 60 ft low-rise threshold; all-heights directional procedure applies."
-                ),
-            }
-        )
-    if mean_h / min(length_l, width_b) > 4.0:
-        advisories.append(
-            {
-                "code": "slender_aspect_ratio",
-                "severity": "warning",
-                "message": (
-                    "Building aspect ratio exceeds 4:1; verify rigid-building fundamental frequency "
-                    "before using default gust factor."
-                ),
-            }
-        )
-    if ed == AsceEdition.ASCE_7_22 and criteria["risk_category"] in ("III", "IV"):
-        advisories.append(
-            {
-                "code": "tornado_load_check",
-                "severity": "info",
-                "message": (
-                    "Risk Category III and IV structures may also require tornado load evaluation "
-                    "in tornado-prone regions."
-                ),
-            }
-        )
+    # Combined parapet pressures: windward GC_pn = +1.5, leeward GC_pn = -1.0 (ASCE 7 Sec. 27.3.4 / 28.3.2)
+    windward_psf = q_p * PARAPET_WINDWARD_GCPN
+    leeward_psf = q_p * PARAPET_LEEWARD_GCPN
+    net_lateral_psf = q_p * (PARAPET_WINDWARD_GCPN + abs(PARAPET_LEEWARD_GCPN))
 
     return {
-        "edition": ed.value,
-        "load_factor": factor,
-        "criteria": criteria,
-        "geometry": {
-            **roof_geom,
-            "length_parallel_ft": round(length_l, 4),
-            "width_perpendicular_ft": round(width_b, 4),
-            "parapet_height_ft": round(parapet_h, 4),
-            "story_count": n_stories,
-        },
-        "k_h": qh_res["k_z"],
-        "q_h_psf": round(q_h, 4),
-        "gust_factor": g,
-        "wall_cp": wall_cp,
-        "roof_cp": roof_cp,
-        "surface_pressures": surface_pressures,
-        "pressure_profile": pressure_profile,
-        "ground_tributary": {
-            "z_top_ft": round(z_grade_top, 4),
-            "line_load_plf": round(grade_total_plf, 2),
-            "force_kips": round(grade_force_kips, 4),
-        },
-        "levels": levels,
-        "base_shear_kips": base_shear_kips,
-        "base_shear_plf": base_shear_plf,
-        "advisories": advisories,
+        "windward_psf": round(windward_psf, 4),
+        "leeward_psf": round(leeward_psf, 4),
+        "net_lateral_psf": round(net_lateral_psf, 4),
+    }
+
+
+def calc_directional_wind_pressure(
+    q_psf: float,
+    c_p: float,
+    gust_factor: float = DEFAULT_GUST_EFFECT_FACTOR,
+    q_i_psf: Optional[float] = None,
+    gc_pi_pos: float = 0.18,
+    gc_pi_neg: float = -0.18,
+) -> Dict[str, float]:
+    """
+    Calculate nominal Directional Procedure design wind pressure on a surface using
+    p = q * G * C_p - q_i * (GC_pi).
+
+    Applicable to:
+    - ASCE 7-10 Section 27.4.1 & Eq. 27.4-1
+    - ASCE 7-16 Section 27.3.1 & Eq. 27.3-1
+    - ASCE 7-22 Section 27.3.1 & Eq. 27.3-1
+
+    Args:
+        q_psf: External velocity pressure q (q_z for windward walls; q_h for leeward, side, and roof) in psf.
+        c_p: External pressure coefficient C_p for the surface.
+        gust_factor: Gust-effect factor G (defaults to 0.85 for rigid buildings).
+        q_i_psf: Internal velocity pressure q_i in psf (defaults to q_psf).
+        gc_pi_pos: Positive internal pressure coefficient (+GC_pi).
+        gc_pi_neg: Negative internal pressure coefficient (-GC_pi).
+
+    Returns:
+        Dictionary with nominal external_psf, internal_pos_psf, internal_neg_psf,
+        with_pos_gcpi_psf, and with_neg_gcpi_psf.
+    """
+    q = float(q_psf)
+    q_i = q if q_i_psf is None else float(q_i_psf)
+    g = float(gust_factor)
+    cp = float(c_p)
+    if q <= 0 or q_i <= 0:
+        raise ValueError("Velocity pressures q_psf and q_i_psf must be positive.")
+    if g <= 0:
+        raise ValueError(f"gust_factor must be positive, got {gust_factor}.")
+
+    # p = q * G * C_p - q_i * (GC_pi) (ASCE 7-10 Eq. 27.4-1; ASCE 7-16/22 Eq. 27.3-1)
+    external_psf = q * g * cp
+    internal_pos_psf = q_i * float(gc_pi_pos)
+    internal_neg_psf = q_i * float(gc_pi_neg)
+
+    return {
+        "external_psf": round(external_psf, 4),
+        "internal_pos_psf": round(internal_pos_psf, 4),
+        "internal_neg_psf": round(internal_neg_psf, 4),
+        "with_pos_gcpi_psf": round(external_psf - internal_pos_psf, 4),
+        "with_neg_gcpi_psf": round(external_psf - internal_neg_psf, 4),
     }
