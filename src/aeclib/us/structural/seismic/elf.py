@@ -163,10 +163,9 @@ def calc_cs(
 def calc_seismic_base_shear(
     c_s: float,
     total_weight_kips: float,
-    load_factor: float = 1.0,
 ) -> Dict[str, float]:
     """
-    Calculate the Equivalent Lateral Force (ELF) seismic base shear (V = C_s * W).
+    Calculate the nominal Equivalent Lateral Force (ELF) seismic base shear (V = C_s * W).
 
     Applicable to:
     - ASCE 7-10 Section 12.8.1 & Eq. 12.8-1
@@ -176,32 +175,24 @@ def calc_seismic_base_shear(
     Args:
         c_s: Seismic response coefficient C_s.
         total_weight_kips: Effective total seismic weight W in kips.
-        load_factor: Load combination factor applied to seismic effects (e.g., 1.0 LRFD or 0.7 ASD).
 
     Returns:
-        Dictionary with c_s, total_weight_kips, load_factor, unfactored_base_shear_kips,
-        and factored_base_shear_kips.
+        Dictionary with c_s, total_weight_kips, and base_shear_kips.
     """
     cs_val = float(c_s)
     weight = float(total_weight_kips)
-    factor = float(load_factor)
     if cs_val < 0:
         raise ValueError(f"c_s must be non-negative, got {c_s}.")
     if weight <= 0:
         raise ValueError(f"total_weight_kips must be positive, got {total_weight_kips}.")
-    if factor <= 0:
-        raise ValueError(f"load_factor must be positive, got {load_factor}.")
 
     # V = C_s * W (ASCE 7 Eq. 12.8-1)
-    unfactored = cs_val * weight
-    factored = unfactored * factor
+    base_shear = cs_val * weight
 
     return {
         "c_s": round(cs_val, 6),
         "total_weight_kips": round(weight, 2),
-        "load_factor": factor,
-        "unfactored_base_shear_kips": round(unfactored, 4),
-        "factored_base_shear_kips": round(factored, 4),
+        "base_shear_kips": round(base_shear, 4),
     }
 
 

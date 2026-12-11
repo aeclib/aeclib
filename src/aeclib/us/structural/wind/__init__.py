@@ -45,14 +45,14 @@ from .criteria import (
 )
 from .envelope import (
     calc_end_zone_width_a,
-    calc_envelope_pressures,
+    calc_envelope_wind_pressure,
     check_envelope_torsional_exemption,
     get_envelope_gcpf,
     validate_envelope_eligibility,
     validate_envelope_load_case,
 )
 from .mwfrs import (
-    calc_directional_pressures,
+    calc_directional_wind_pressure,
     calc_kz,
     calc_mean_roof_height,
     calc_parapet_wind_pressures,

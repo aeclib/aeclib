@@ -9,7 +9,7 @@ from aeclib.us.structural import (
 )
 from aeclib.us.structural.wind import (
     ExposureCategory,
-    calc_directional_pressures,
+    calc_directional_wind_pressure,
     calc_ke,
     calc_kz,
     calc_mean_roof_height,
@@ -122,42 +122,26 @@ def test_calc_mean_roof_height_threshold():
 
 
 def test_calc_parapet_wind_pressures():
-    res = calc_parapet_wind_pressures(q_p_psf=30.0, load_factor=1.0)
+    res = calc_parapet_wind_pressures(q_p_psf=30.0)
     assert res["windward_psf"] == pytest.approx(45.0, abs=1e-4)
     assert res["leeward_psf"] == pytest.approx(-30.0, abs=1e-4)
     assert res["net_lateral_psf"] == pytest.approx(75.0, abs=1e-4)
-
-    res_asd = calc_parapet_wind_pressures(q_p_psf=30.0, load_factor=0.6)
-    assert res_asd["net_lateral_psf"] == pytest.approx(45.0, abs=1e-4)
 
     zero = calc_parapet_wind_pressures(q_p_psf=0.0)
     assert zero["net_lateral_psf"] == 0.0
 
 
-def test_calc_directional_pressures():
-    press = calc_directional_pressures(
-        q_h_psf=30.0,
-        length_parallel_ft=60.0,
-        width_perpendicular_ft=40.0,
-        mean_roof_height_ft=30.0,
-        roof_pitch_deg=20.0,
-        gust_factor=0.85,
-        load_factor=1.0,
-    )
-    assert press["windward_psf"] == pytest.approx(30.0 * 0.85 * 0.8, abs=1e-4)
-    assert press["leeward_psf"] == pytest.approx(30.0 * 0.85 * -0.4, abs=1e-4)
-    assert press["side_psf"] == pytest.approx(30.0 * 0.85 * -0.7, abs=1e-4)
-    assert press["internal_pos_psf"] == pytest.approx(30.0 * 0.18, abs=1e-4)
-    assert press["internal_neg_psf"] == pytest.approx(30.0 * -0.18, abs=1e-4)
+def test_calc_directional_wind_pressure():
+    # Windward wall at z using q_z = 25 psf, q_i = q_h = 30 psf, C_p = 0.8
+    ww = calc_directional_wind_pressure(q_psf=25.0, c_p=0.8, gust_factor=0.85, q_i_psf=30.0)
+    assert ww["external_psf"] == pytest.approx(25.0 * 0.85 * 0.8, abs=1e-4)
+    assert ww["internal_pos_psf"] == pytest.approx(30.0 * 0.18, abs=1e-4)
+    assert ww["internal_neg_psf"] == pytest.approx(30.0 * -0.18, abs=1e-4)
+    assert ww["with_pos_gcpi_psf"] == pytest.approx(17.0 - 5.4, abs=1e-4)
+    assert ww["with_neg_gcpi_psf"] == pytest.approx(17.0 + 5.4, abs=1e-4)
 
-    press_asd = calc_directional_pressures(
-        q_h_psf=30.0,
-        length_parallel_ft=60.0,
-        width_perpendicular_ft=40.0,
-        mean_roof_height_ft=30.0,
-        roof_pitch_deg=20.0,
-        gust_factor=0.85,
-        load_factor=0.6,
-    )
-    assert press_asd["windward_psf"] == pytest.approx(0.6 * press["windward_psf"], abs=1e-3)
-    assert press_asd["leeward_psf"] == pytest.approx(0.6 * press["leeward_psf"], abs=1e-3)
+    # Leeward wall at q_h = 30 psf, C_p = -0.4 (q_i defaults to q_psf)
+    lw = calc_directional_wind_pressure(q_psf=30.0, c_p=-0.4)
+    assert lw["external_psf"] == pytest.approx(30.0 * 0.85 * -0.4, abs=1e-4)
+    assert lw["with_pos_gcpi_psf"] == pytest.approx(-10.2 - 5.4, abs=1e-4)
+    assert lw["with_neg_gcpi_psf"] == pytest.approx(-10.2 + 5.4, abs=1e-4)

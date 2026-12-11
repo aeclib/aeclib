@@ -11,7 +11,7 @@ from aeclib.us.structural.wind import (
     ExposureCategory,
     WindProcedure,
     calc_end_zone_width_a,
-    calc_envelope_pressures,
+    calc_envelope_wind_pressure,
     calc_kz,
     calc_qz,
     check_envelope_torsional_exemption,
@@ -179,24 +179,21 @@ def test_validate_envelope_eligibility():
         assert not code_ref_pattern.search(adv["message"])
 
 
-def test_calc_envelope_pressures_and_minimum_constants():
+def test_calc_envelope_wind_pressure_and_minimum_constants():
     assert ENVELOPE_MIN_WALL_PRESSURE_PSF == 16.0
     assert ENVELOPE_MIN_ROOF_PRESSURE_PSF == 8.0
 
-    p_a = calc_envelope_pressures(q_h_psf=30.0, roof_pitch_deg=0.0, load_case="A", load_factor=1.0)
-    assert p_a["wall_net_end_zone_psf"] == pytest.approx(30.0 * (0.61 - (-0.43)), abs=1e-3)
-    assert p_a["wall_net_interior_zone_psf"] == pytest.approx(30.0 * (0.40 - (-0.29)), abs=1e-3)
-    assert p_a["zones"]["1"]["with_pos_gcpi_psf"] == pytest.approx(30.0 * (0.40 - 0.18), abs=0.05)
-    assert p_a["zones"]["1"]["with_neg_gcpi_psf"] == pytest.approx(30.0 * (0.40 + 0.18), abs=0.05)
+    gcpf = get_envelope_gcpf(roof_pitch_deg=0.0, load_case="A")["zones"]
+    z1 = calc_envelope_wind_pressure(q_h_psf=30.0, gc_pf=gcpf["1"])
+    assert z1["external_psf"] == pytest.approx(30.0 * 0.40, abs=1e-4)
+    assert z1["internal_pos_psf"] == pytest.approx(30.0 * 0.18, abs=1e-4)
+    assert z1["internal_neg_psf"] == pytest.approx(30.0 * -0.18, abs=1e-4)
+    assert z1["with_pos_gcpi_psf"] == pytest.approx(30.0 * (0.40 - 0.18), abs=1e-4)
+    assert z1["with_neg_gcpi_psf"] == pytest.approx(30.0 * (0.40 + 0.18), abs=1e-4)
 
-    p_b_asd = calc_envelope_pressures(q_h_psf=30.0, roof_pitch_deg=20.0, load_case="B", load_factor=0.6)
-    assert p_b_asd["wall_zones"] == {
-        "windward_interior": "5",
-        "leeward_interior": "6",
-        "windward_end": "5E",
-        "leeward_end": "6E",
-    }
-    assert p_b_asd["wall_net_end_zone_psf"] == pytest.approx(30.0 * (0.61 - (-0.43)) * 0.6, abs=1e-3)
+    z4e = calc_envelope_wind_pressure(q_h_psf=30.0, gc_pf=gcpf["4E"])
+    assert z4e["external_psf"] == pytest.approx(30.0 * -0.43, abs=1e-4)
+    assert z4e["with_pos_gcpi_psf"] == pytest.approx(30.0 * (-0.43 - 0.18), abs=1e-4)
 
 
 def test_check_envelope_torsional_exemption():

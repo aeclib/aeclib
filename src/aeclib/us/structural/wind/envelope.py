@@ -201,80 +201,47 @@ def get_envelope_gcpf(
     }
 
 
-def calc_envelope_pressures(
+def calc_envelope_wind_pressure(
     q_h_psf: float,
-    roof_pitch_deg: float = 0.0,
-    load_case: EnvelopeLoadCase | str = EnvelopeLoadCase.CASE_A,
+    gc_pf: float,
     gc_pi_pos: float = 0.18,
     gc_pi_neg: float = -0.18,
-    load_factor: float = 1.0,
-) -> Dict[str, Any]:
+) -> Dict[str, float]:
     """
-    Calculate Envelope Procedure external and combined net surface wind pressures across all
-    building zones using p = q_h * [(GC_pf) - (GC_pi)].
+    Calculate nominal Envelope Procedure design wind pressure on a surface zone using
+    p = q_h * [(GC_pf) - (GC_pi)].
 
     Applicable to:
-    - ASCE 7-10 Section 28.4.1, Eq. 28.4-1 & Figure 28.4-1
-    - ASCE 7-16 Section 28.3.1, Eq. 28.3-1 & Figure 28.3-1
-    - ASCE 7-22 Section 28.3.1, Eq. 28.3-1 & Figure 28.3-1
+    - ASCE 7-10 Section 28.4.1 & Eq. 28.4-1
+    - ASCE 7-16 Section 28.3.1 & Eq. 28.3-1
+    - ASCE 7-22 Section 28.3.1 & Eq. 28.3-1
 
     Args:
         q_h_psf: Velocity pressure q_h evaluated at mean roof height h in psf.
-        roof_pitch_deg: Roof slope angle above horizontal in degrees (0 to 90).
-        load_case: Basic wind load case ("A" or "B").
+        gc_pf: External pressure coefficient (GC_pf) for the building surface zone.
         gc_pi_pos: Positive internal pressure coefficient (+GC_pi).
         gc_pi_neg: Negative internal pressure coefficient (-GC_pi).
-        load_factor: Load combination factor applied to wind effects (e.g., 1.0 LRFD or 0.6 ASD).
 
     Returns:
-        Dictionary with zone pressures, (GC_pf) coefficients, wall zone mapping, and net lateral
-        wall pressures for end and interior zones.
+        Dictionary with nominal external_psf, internal_pos_psf, internal_neg_psf,
+        with_pos_gcpi_psf, and with_neg_gcpi_psf.
     """
     q_h = float(q_h_psf)
-    factor = float(load_factor)
+    coeff = float(gc_pf)
     if q_h <= 0:
         raise ValueError(f"q_h_psf must be positive, got {q_h_psf}.")
-    if factor <= 0:
-        raise ValueError(f"load_factor must be positive, got {load_factor}.")
-
-    lc = validate_envelope_load_case(load_case)
-    gcpf_res = get_envelope_gcpf(roof_pitch_deg=roof_pitch_deg, load_case=lc)
-    gcpf = gcpf_res["zones"]
 
     # p = q_h * [(GC_pf) - (GC_pi)] (ASCE 7-10 Eq. 28.4-1; ASCE 7-16/22 Eq. 28.3-1)
-    zones: Dict[str, Dict[str, float]] = {}
-    for zone_name, coeff in gcpf.items():
-        zones[zone_name] = {
-            "gc_pf": coeff,
-            "external_psf": round(q_h * coeff * factor, 2),
-            "with_pos_gcpi_psf": round(q_h * (coeff - float(gc_pi_pos)) * factor, 2),
-            "with_neg_gcpi_psf": round(q_h * (coeff - float(gc_pi_neg)) * factor, 2),
-        }
-
-    if lc == EnvelopeLoadCase.CASE_A:
-        ww_int, lw_int, ww_end, lw_end = "1", "4", "1E", "4E"
-    else:
-        ww_int, lw_int, ww_end, lw_end = "5", "6", "5E", "6E"
-
-    # Internal pressures cancel across opposing windward/leeward walls
-    wall_net_int_psf = q_h * (gcpf[ww_int] - gcpf[lw_int]) * factor
-    wall_net_end_psf = q_h * (gcpf[ww_end] - gcpf[lw_end]) * factor
+    external_psf = q_h * coeff
+    internal_pos_psf = q_h * float(gc_pi_pos)
+    internal_neg_psf = q_h * float(gc_pi_neg)
 
     return {
-        "load_case": lc.value,
-        "roof_pitch_deg": gcpf_res["roof_pitch_deg"],
-        "q_h_psf": round(q_h, 4),
-        "load_factor": factor,
-        "gcpf": gcpf_res,
-        "zones": zones,
-        "wall_zones": {
-            "windward_interior": ww_int,
-            "leeward_interior": lw_int,
-            "windward_end": ww_end,
-            "leeward_end": lw_end,
-        },
-        "wall_net_end_zone_psf": round(wall_net_end_psf, 4),
-        "wall_net_interior_zone_psf": round(wall_net_int_psf, 4),
+        "external_psf": round(external_psf, 4),
+        "internal_pos_psf": round(internal_pos_psf, 4),
+        "internal_neg_psf": round(internal_neg_psf, 4),
+        "with_pos_gcpi_psf": round(external_psf - internal_pos_psf, 4),
+        "with_neg_gcpi_psf": round(external_psf - internal_neg_psf, 4),
     }
 
 

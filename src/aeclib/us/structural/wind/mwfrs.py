@@ -386,10 +386,9 @@ def get_roof_cp(
 
 def calc_parapet_wind_pressures(
     q_p_psf: float,
-    load_factor: float = 1.0,
 ) -> Dict[str, float]:
     """
-    Calculate combined net parapet wind pressures using p_p = q_p * (GC_pn).
+    Calculate nominal combined net parapet wind pressures using p_p = q_p * (GC_pn).
 
     Applicable to:
     - ASCE 7-10 Section 27.4.5 & Section 28.4.2
@@ -398,17 +397,13 @@ def calc_parapet_wind_pressures(
 
     Args:
         q_p_psf: Velocity pressure q_p evaluated at the top of the parapet in psf.
-        load_factor: Load combination factor applied to wind effects (e.g., 1.0 LRFD or 0.6 ASD).
 
     Returns:
-        Dictionary with windward_psf, leeward_psf, and net_lateral_psf.
+        Dictionary with nominal windward_psf, leeward_psf, and net_lateral_psf.
     """
     q_p = float(q_p_psf)
-    factor = float(load_factor)
     if q_p < 0:
         raise ValueError(f"q_p_psf must be non-negative, got {q_p_psf}.")
-    if factor <= 0:
-        raise ValueError(f"load_factor must be positive, got {load_factor}.")
 
     if q_p == 0.0:
         return {
@@ -418,9 +413,9 @@ def calc_parapet_wind_pressures(
         }
 
     # Combined parapet pressures: windward GC_pn = +1.5, leeward GC_pn = -1.0 (ASCE 7 Sec. 27.3.4 / 28.3.2)
-    windward_psf = q_p * PARAPET_WINDWARD_GCPN * factor
-    leeward_psf = q_p * PARAPET_LEEWARD_GCPN * factor
-    net_lateral_psf = q_p * (PARAPET_WINDWARD_GCPN + abs(PARAPET_LEEWARD_GCPN)) * factor
+    windward_psf = q_p * PARAPET_WINDWARD_GCPN
+    leeward_psf = q_p * PARAPET_LEEWARD_GCPN
+    net_lateral_psf = q_p * (PARAPET_WINDWARD_GCPN + abs(PARAPET_LEEWARD_GCPN))
 
     return {
         "windward_psf": round(windward_psf, 4),
@@ -429,80 +424,53 @@ def calc_parapet_wind_pressures(
     }
 
 
-def calc_directional_pressures(
-    q_h_psf: float,
-    length_parallel_ft: float,
-    width_perpendicular_ft: float,
-    mean_roof_height_ft: float,
-    roof_pitch_deg: float = 0.0,
-    wind_normal_to_ridge: bool = True,
+def calc_directional_wind_pressure(
+    q_psf: float,
+    c_p: float,
     gust_factor: float = DEFAULT_GUST_EFFECT_FACTOR,
+    q_i_psf: Optional[float] = None,
     gc_pi_pos: float = 0.18,
     gc_pi_neg: float = -0.18,
-    q_windward_psf: Optional[float] = None,
-    load_factor: float = 1.0,
-) -> Dict[str, Any]:
+) -> Dict[str, float]:
     """
-    Calculate Directional Procedure external wall, roof, and internal wind pressures using
-    p = q * G * C_p and p_i = q_h * (GC_pi).
+    Calculate nominal Directional Procedure design wind pressure on a surface using
+    p = q * G * C_p - q_i * (GC_pi).
 
     Applicable to:
-    - ASCE 7-10 Section 27.4.1, Eq. 27.4-1 & Figure 27.4-1
-    - ASCE 7-16 Section 27.3.1, Eq. 27.3-1 & Figure 27.3-1
-    - ASCE 7-22 Section 27.3.1, Eq. 27.3-1 & Figure 27.3-1
+    - ASCE 7-10 Section 27.4.1 & Eq. 27.4-1
+    - ASCE 7-16 Section 27.3.1 & Eq. 27.3-1
+    - ASCE 7-22 Section 27.3.1 & Eq. 27.3-1
 
     Args:
-        q_h_psf: Velocity pressure q_h evaluated at mean roof height h in psf.
-        length_parallel_ft: Horizontal dimension L parallel to wind in feet.
-        width_perpendicular_ft: Horizontal dimension B perpendicular to wind in feet.
-        mean_roof_height_ft: Mean roof height h in feet.
-        roof_pitch_deg: Roof slope angle above horizontal in degrees.
-        wind_normal_to_ridge: True when wind blows normal to the roof ridge.
+        q_psf: External velocity pressure q (q_z for windward walls; q_h for leeward, side, and roof) in psf.
+        c_p: External pressure coefficient C_p for the surface.
         gust_factor: Gust-effect factor G (defaults to 0.85 for rigid buildings).
+        q_i_psf: Internal velocity pressure q_i in psf (defaults to q_psf).
         gc_pi_pos: Positive internal pressure coefficient (+GC_pi).
         gc_pi_neg: Negative internal pressure coefficient (-GC_pi).
-        q_windward_psf: Optional velocity pressure q_z at target wall height (defaults to q_h_psf).
-        load_factor: Load combination factor applied to wind effects (e.g., 1.0 LRFD or 0.6 ASD).
 
     Returns:
-        Dictionary with wall_cp, roof_cp, external wall/roof pressures, and internal pressures.
+        Dictionary with nominal external_psf, internal_pos_psf, internal_neg_psf,
+        with_pos_gcpi_psf, and with_neg_gcpi_psf.
     """
-    q_h = float(q_h_psf)
-    q_ww = q_h if q_windward_psf is None else float(q_windward_psf)
+    q = float(q_psf)
+    q_i = q if q_i_psf is None else float(q_i_psf)
     g = float(gust_factor)
-    factor = float(load_factor)
-    if q_h <= 0 or q_ww <= 0:
-        raise ValueError("Velocity pressures must be positive.")
-    if g <= 0 or factor <= 0:
-        raise ValueError("gust_factor and load_factor must be positive.")
+    cp = float(c_p)
+    if q <= 0 or q_i <= 0:
+        raise ValueError("Velocity pressures q_psf and q_i_psf must be positive.")
+    if g <= 0:
+        raise ValueError(f"gust_factor must be positive, got {gust_factor}.")
 
-    wall_cp = get_wall_cp(length_parallel_ft, width_perpendicular_ft)
-    roof_cp = get_roof_cp(
-        mean_roof_height_ft=mean_roof_height_ft,
-        length_parallel_ft=length_parallel_ft,
-        roof_pitch_deg=roof_pitch_deg,
-        wind_normal_to_ridge=wind_normal_to_ridge,
-    )
-
-    # p = q * G * C_p (ASCE 7-10 Eq. 27.4-1; ASCE 7-16/22 Eq. 27.3-1)
-    windward_psf = q_ww * g * wall_cp["windward"] * factor
-    leeward_psf = q_h * g * wall_cp["leeward"] * factor
-    side_psf = q_h * g * wall_cp["side"] * factor
-    roof_ww_neg_psf = q_h * g * roof_cp["windward_neg"] * factor
-    roof_ww_pos_psf = q_h * g * roof_cp["windward_pos"] * factor
-    roof_lw_psf = q_h * g * roof_cp["leeward"] * factor
-    internal_pos_psf = q_h * float(gc_pi_pos) * factor
-    internal_neg_psf = q_h * float(gc_pi_neg) * factor
+    # p = q * G * C_p - q_i * (GC_pi) (ASCE 7-10 Eq. 27.4-1; ASCE 7-16/22 Eq. 27.3-1)
+    external_psf = q * g * cp
+    internal_pos_psf = q_i * float(gc_pi_pos)
+    internal_neg_psf = q_i * float(gc_pi_neg)
 
     return {
-        "wall_cp": wall_cp,
-        "roof_cp": roof_cp,
-        "windward_psf": round(windward_psf, 4),
-        "leeward_psf": round(leeward_psf, 4),
-        "side_psf": round(side_psf, 4),
-        "roof_windward_neg_psf": round(roof_ww_neg_psf, 4),
-        "roof_windward_pos_psf": round(roof_ww_pos_psf, 4),
-        "roof_leeward_psf": round(roof_lw_psf, 4),
+        "external_psf": round(external_psf, 4),
         "internal_pos_psf": round(internal_pos_psf, 4),
         "internal_neg_psf": round(internal_neg_psf, 4),
+        "with_pos_gcpi_psf": round(external_psf - internal_pos_psf, 4),
+        "with_neg_gcpi_psf": round(external_psf - internal_neg_psf, 4),
     }

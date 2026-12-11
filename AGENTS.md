@@ -7,6 +7,8 @@
 - **In Scope (Code Primitives):**
   - Regulatory table lookups, coefficients, thresholds, and eligibility checks (e.g., `K_z`, `q_z`, `C_p`, `GC_pf`, `a`, `F_a`/`F_v`, `SDC`, `C_s`, `k`, `C_vx`).
   - Code equations that explicitly take a geometric scalar or ratio defined by the standard (e.g., `l_over_b`, `h_over_l`, `mean_roof_height_ft`, `least_horizontal_dim_ft`, `story_weights_kips`, `elevations_ft`).
+  - **1:1 Equation Granularity:** Keep coefficient/table lookups (`get_*`) separate from single-element/single-surface code equations (`calc_*`). Do not bundle a table lookup with an opinionated multi-surface or multi-zone dictionary.
+  - **Chapter Isolation (Nominal Loads Only):** Load-generation chapters (Wind, Seismic, Live, etc.) return **unfactored nominal loads** (`W`, `E`, `L`). Never add `load_factor` parameters to load-generation equations — LRFD/ASD factoring belongs exclusively in Chapter 2 (`load_combinations`) or the consuming application.
 - **Out of Scope (Keep in Consumer Apps / Modelers):**
   - **Assumed building shapes & area/weight takeoffs:** Do not compute floor areas (`L * B`), perimeters (`2*(L + B)`), roof-shape vertical projections (gable/hip triangles), or dead-load weight assemblies by assuming a rectangular box.
   - **Tributary integration & statics:** Do not integrate pressures over half-story wall bands, split loads to grade vs. diaphragms, or convert forces to per-unit-width (`plf`) for a rectangular footprint.

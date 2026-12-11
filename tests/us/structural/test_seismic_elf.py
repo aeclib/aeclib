@@ -110,9 +110,8 @@ def test_period_k_and_cs_bounds():
 
 
 def test_seismic_base_shear_and_vertical_distribution():
-    v = calc_seismic_base_shear(c_s=0.12, total_weight_kips=234.0, load_factor=0.7)
-    assert v["unfactored_base_shear_kips"] == pytest.approx(28.08, abs=1e-4)
-    assert v["factored_base_shear_kips"] == pytest.approx(19.656, abs=1e-4)
+    v = calc_seismic_base_shear(c_s=0.12, total_weight_kips=234.0)
+    assert v["base_shear_kips"] == pytest.approx(28.08, abs=1e-4)
 
     dist = calc_seismic_vertical_distribution(
         story_weights_kips=[100.0, 100.0],
