@@ -20,5 +20,17 @@
       "3": "C",
       "4": "D"
     }
+  },
+  "wind_speed": {
+    "II": {
+      "file": "wind_speed_risk_ii_grid.png",
+      "bounds_projected": [573950.0, 2349575.0, 640750.0, 2402700.0],
+      "scale": 1.0,
+      "nodata": 0,
+      "contour_step": 10.0,
+      "min_value": 120.0,
+      "max_value": 200.0,
+      "contour_levels": [120.0, 130.0, 140.0, 150.0, 160.0, 170.0, 180.0, 200.0]
+    }
   }
 }

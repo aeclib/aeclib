@@ -36,6 +36,7 @@ from .constants import (
 from .criteria import (
     build_wind_criteria,
     calc_ke,
+    get_basic_wind_speed,
     get_exposure_category,
     get_gcpi,
     get_kd,

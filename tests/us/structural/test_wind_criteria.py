@@ -7,6 +7,7 @@ from aeclib.us.structural.wind import (
     WindStructureType,
     build_wind_criteria,
     calc_ke,
+    get_basic_wind_speed,
     get_exposure_category,
     get_gcpi,
     get_kd,
@@ -24,6 +25,8 @@ def test_validate_risk_category():
 
     with pytest.raises(ValueError):
         validate_risk_category("V")
+    with pytest.raises(ValueError):
+        validate_risk_category("2")
 
 
 def test_validate_exposure_category():
@@ -245,7 +248,34 @@ def test_coordinate_lookups_outside_supported_boundaries():
     # Unmapped mainland coordinate (Seattle, WA)
     assert get_kzt(47.6062, -122.3321) is None
     assert get_exposure_category(47.6062, -122.3321) is None
+    assert get_basic_wind_speed(47.6062, -122.3321, risk_category="II") is None
 
     # Open ocean (nodata)
     assert get_kzt(21.20, -158.00) is None
     assert get_exposure_category(21.20, -158.00) is None
+    assert get_basic_wind_speed(21.20, -158.00, risk_category="II") is None
+
+
+@pytest.mark.parametrize(
+    "lat,lon,expected_interp,expected_rounded_up",
+    [
+        (21.269810, -157.794517, 144.91, 150.0),  # 5066 Kilauea Ave (Kahala/Waialae)
+        (21.33162, -157.87052, 141.0, 150.0),  # Kalihi
+        (21.3069, -157.8583, 138.0, 140.0),  # Downtown Honolulu
+        (21.3972, -157.7394, 130.0, 130.0),  # Kailua (exact contour)
+        (21.5928, -158.1034, 132.0, 140.0),  # Haleiwa
+        (21.4022, -157.7945, 151.67, 160.0),  # Kaneohe
+    ],
+)
+def test_get_basic_wind_speed_honolulu_coordinates(lat, lon, expected_interp, expected_rounded_up):
+    assert get_basic_wind_speed(lat, lon, risk_category="II") == pytest.approx(expected_interp, abs=1e-6)
+    assert get_basic_wind_speed(lat, lon, risk_category=RiskCategory.II) == pytest.approx(expected_interp, abs=1e-6)
+    assert get_basic_wind_speed(lat, lon, risk_category="ii", round_up=True) == pytest.approx(
+        expected_rounded_up, abs=1e-6
+    )
+
+
+@pytest.mark.parametrize("bad_risk", ["I", "III", "IV", "2", 2, "V", "invalid"])
+def test_get_basic_wind_speed_requires_risk_category_ii(bad_risk):
+    with pytest.raises(ValueError):
+        get_basic_wind_speed(21.33162, -157.87052, risk_category=bad_risk)
