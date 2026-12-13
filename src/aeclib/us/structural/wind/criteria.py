@@ -301,6 +301,78 @@ def get_exposure_category(lat: float, lon: float) -> Optional[ExposureCategory]:
     return validate_exposure_category(label)
 
 
+def get_basic_wind_speed(
+    lat: float,
+    lon: float,
+    risk_category: RiskCategory | str = DEFAULT_RISK_CATEGORY,
+    round_up: bool = False,
+) -> Optional[float]:
+    """
+    Retrieve the Basic Wind Speed V (mph, 3-second gust) for a geographic coordinate when
+    covered by an embedded regional lookup grid.
+
+    Currently embedded regional wind-speed grids support Risk Category II only.
+
+    Applicable to:
+    - ASCE 7-16 / 7-22 Section 26.5
+    - Revised Ordinances of Honolulu Chapter 16 (Risk Category II Ultimate Wind Speed Map)
+
+    Args:
+        lat: WGS84 latitude in decimal degrees.
+        lon: WGS84 longitude in decimal degrees.
+        risk_category: Building Risk Category; must be Risk Category II ('II').
+        round_up: If True, round up to the next published contour level instead of returning
+            the bilinearly interpolated value.
+
+    Returns:
+        Basic wind speed V in mph as a float, or None if coordinates fall outside supported
+        lookup boundaries.
+
+    Raises:
+        ValueError: If risk_category is invalid or not Risk Category II.
+    """
+    rc = validate_risk_category(risk_category)
+    if rc != RiskCategory.II:
+        raise ValueError(
+            f"Embedded basic wind speed lookup currently only supports Risk Category II, got '{risk_category}'."
+        )
+
+    match = _find_matching_dataset(float(lat), float(lon))
+    if match is None:
+        return None
+    data_dir, meta, easting, northing = match
+    wind_speed_grids = meta.get("wind_speed") or {}
+    grid_spec = wind_speed_grids.get(rc.value)
+    if not grid_spec:
+        return None
+
+    value = sample_continuous_grid(
+        png_path=data_dir / grid_spec["file"],
+        bounds_projected=grid_spec["bounds_projected"],
+        easting=easting,
+        northing=northing,
+        scale=float(grid_spec.get("scale", 1.0)),
+        nodata=int(grid_spec.get("nodata", 0)),
+    )
+    if value is None:
+        return None
+
+    if round_up:
+        levels = grid_spec.get("contour_levels")
+        if levels:
+            sorted_levels = sorted(float(lv) for lv in levels)
+            for lv in sorted_levels:
+                if lv >= value - 1e-9:
+                    return round(lv, 2)
+            return round(sorted_levels[-1], 2)
+        step = float(grid_spec.get("contour_step", 10.0))
+        max_v = float(grid_spec.get("max_value", value))
+        rounded = math.ceil((value - 1e-9) / step) * step
+        return round(min(max_v, rounded), 2)
+
+    return value
+
+
 def build_wind_criteria(
     basic_wind_speed_mph: float,
     exposure_category: ExposureCategory,
