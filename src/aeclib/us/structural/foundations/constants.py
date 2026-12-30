@@ -50,3 +50,44 @@ PRESUMPTIVE_SOIL_VALUES = {
         "sliding_cohesion_psf": 130.0,
     },
 }
+
+# Footing minimum dimensional limits (IBC 2024 Section 1809.4, 1809.7; IRC 2024 R403.1.1, R403.1.4)
+MIN_FOOTING_WIDTH_IN: float = 12.0
+MIN_FOOTING_THICKNESS_IN: float = 6.0
+MIN_FOOTING_PROJECTION_IN: float = 2.0
+MIN_EXTERIOR_FOOTING_DEPTH_IN: float = 12.0
+
+# Prescriptive light-frame footing dimensions by stories supported (width_in, thickness_in)
+# IBC 2024 Table 1809.7; Footnote g permits 6 in thickness for 3-story residential plain concrete footings
+PRESCRIPTIVE_FOOTING_COMMERCIAL_IN = {
+    1: {"min_width_in": 12.0, "min_thickness_in": 6.0},
+    2: {"min_width_in": 15.0, "min_thickness_in": 6.0},
+    3: {"min_width_in": 18.0, "min_thickness_in": 8.0},
+}
+PRESCRIPTIVE_FOOTING_RESIDENTIAL_IN = {
+    1: {"min_width_in": 12.0, "min_thickness_in": 6.0},
+    2: {"min_width_in": 15.0, "min_thickness_in": 6.0},
+    3: {"min_width_in": 18.0, "min_thickness_in": 6.0},
+}
+
+# Slab-on-ground, granular base, vapor retarder, and passive radon thresholds
+# IRC 2024 R506.1, R506.2.2, R506.2.3, Appendix AF; IBC 2024 1907.3, 1907.4
+MIN_SLAB_THICKNESS_IN: float = 3.5
+MIN_GRANULAR_BASE_THICKNESS_IN: float = 4.0
+MAX_GRANULAR_BASE_AGGREGATE_IN: float = 2.0
+MIN_VAPOR_RETARDER_THICKNESS_MIL: float = 10.0
+IBC_COMMERCIAL_VAPOR_RETARDER_THICKNESS_MIL: float = 6.0
+MIN_VAPOR_RETARDER_LAP_IN: float = 6.0
+MIN_RADON_AGGREGATE_THICKNESS_IN: float = 4.0
+
+# Prescriptive foundation anchor bolt thresholds
+# IRC 2024 R403.1.6, R602.11.1; IBC 2024 2308.3.1
+MIN_ANCHOR_BOLT_DIAMETER_IN: float = 0.5
+MIN_ANCHOR_BOLT_EMBEDMENT_IN: float = 7.0
+MAX_ANCHOR_BOLT_SPACING_STANDARD_IN: float = 72.0
+MAX_ANCHOR_BOLT_SPACING_HIGH_DEMAND_IN: float = 48.0
+MIN_ANCHOR_BOLT_END_DISTANCE_IN: float = 4.0
+MAX_ANCHOR_BOLT_END_DISTANCE_IN: float = 12.0
+MIN_ANCHOR_BOLTS_PER_PLATE_PIECE: int = 2
+MIN_SEISMIC_PLATE_WASHER_WIDTH_IN: float = 3.0
+MIN_SEISMIC_PLATE_WASHER_THICKNESS_IN: float = 0.229

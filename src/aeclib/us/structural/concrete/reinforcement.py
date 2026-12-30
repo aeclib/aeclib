@@ -1,6 +1,12 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import Optional
 
 from aeclib.core import ComplianceResult, ComplianceStatus
+
+VALID_SEISMIC_DESIGN_CATEGORIES = frozenset({"A", "B", "C", "D", "D0", "D1", "D2", "E", "F"})
+HIGH_SEISMIC_DESIGN_CATEGORIES = frozenset({"D", "D0", "D1", "D2", "E", "F"})
 
 
 @dataclass
@@ -152,3 +158,80 @@ def calculate_hooked_development_length(
 
     # Absolute minimums: 8 * d_b or 6 inches
     return max(l_dh, 8.0 * d_b, 6.0)
+
+
+def validate_prescriptive_monolithic_footing_rebar(
+    seismic_design_category: str,
+    top_bar_count: int = 0,
+    top_bar_size: Optional[int] = None,
+    bottom_bar_count: int = 0,
+    bottom_bar_size: Optional[int] = None,
+    middle_third_bar_count: int = 0,
+    middle_third_bar_size: Optional[int] = None,
+) -> ComplianceResult:
+    """
+    Validate prescriptive continuous longitudinal reinforcement for monolithic
+    slabs-on-ground with turned-down footings in high seismic design categories.
+
+    Applicable to:
+    - IRC 2024 Section R403.1.3.3
+
+    Args:
+        seismic_design_category: Seismic Design Category (A, B, C, D, D0, D1, D2, E, or F).
+        top_bar_count: Number of continuous longitudinal bars placed near the top of the footing.
+        top_bar_size: Standard US bar size for top continuous bars (e.g., 4 for #4).
+        bottom_bar_count: Number of continuous longitudinal bars placed near the bottom of the footing.
+        bottom_bar_size: Standard US bar size for bottom continuous bars (e.g., 4 for #4).
+        middle_third_bar_count: Number of continuous longitudinal bars placed in the middle third of footing depth.
+        middle_third_bar_size: Standard US bar size for middle-third continuous bars.
+
+    Returns:
+        ComplianceResult (PASS, FAIL, or NOT_APPLICABLE).
+    """
+    sdc = str(seismic_design_category).strip().upper()
+    if sdc not in VALID_SEISMIC_DESIGN_CATEGORIES:
+        raise ValueError(
+            f"Unknown seismic design category: '{seismic_design_category}'. "
+            f"Expected one of: {sorted(VALID_SEISMIC_DESIGN_CATEGORIES)}."
+        )
+
+    if sdc not in HIGH_SEISMIC_DESIGN_CATEGORIES:
+        return ComplianceResult(
+            status=ComplianceStatus.NOT_APPLICABLE,
+            message=(
+                f"[NOT_APPLICABLE] Prescriptive seismic footing reinforcement is not required "
+                f"for Seismic Design Category {sdc}."
+            ),
+        )
+
+    for size in (top_bar_size, bottom_bar_size, middle_third_bar_size):
+        if size is not None and size not in REBAR_PROPERTIES:
+            raise ValueError(f"Unsupported bar size: #{size}. Supported sizes: {list(REBAR_PROPERTIES.keys())}")
+
+    # IRC 2024 R403.1.3.3 Option 1: at least one #4 top bar and one #4 bottom bar
+    has_top_and_bottom = (
+        top_bar_count >= 1
+        and top_bar_size is not None
+        and top_bar_size >= 4
+        and bottom_bar_count >= 1
+        and bottom_bar_size is not None
+        and bottom_bar_size >= 4
+    )
+
+    # IRC 2024 R403.1.3.3 Option 2: at least one #5 bar or two #4 bars in the middle third
+    has_middle_third = middle_third_bar_size is not None and (
+        (middle_third_bar_count >= 1 and middle_third_bar_size >= 5)
+        or (middle_third_bar_count >= 2 and middle_third_bar_size >= 4)
+    )
+
+    if has_top_and_bottom or has_middle_third:
+        return ComplianceResult(status=ComplianceStatus.PASS)
+
+    return ComplianceResult(
+        status=ComplianceStatus.FAIL,
+        message=(
+            f"[FAIL] Monolithic turned-down footing in Seismic Design Category {sdc} requires "
+            "at least one #4 top and one #4 bottom continuous bar, or at least one #5 or two #4 "
+            "continuous bars in the middle third of footing depth."
+        ),
+    )
