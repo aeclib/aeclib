@@ -21,6 +21,14 @@ from .constants import (
     AsceEdition,
     resolve_asce_edition,
 )
+from .dead_loads import (
+    MATERIAL_DEAD_LOADS,
+    DeadLoadBasis,
+    DeadLoadMaterial,
+    get_material_dead_load,
+    sum_dead_loads,
+    validate_dead_load_material,
+)
 from .foundations import (
     DEFAULT_ALLOWABLE_BEARING_PRESSURE,
     SoilClass,
@@ -81,6 +89,7 @@ from .wind import (
     calc_parapet_wind_pressures,
     calc_qz,
     check_envelope_torsional_exemption,
+    get_basic_wind_speed,
     get_envelope_gcpf,
     get_exposure_category,
     get_gcpi,
