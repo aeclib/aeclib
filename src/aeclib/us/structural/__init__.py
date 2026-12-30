@@ -9,11 +9,23 @@ from aeclib.us.common.constants import (
 )
 
 from .concrete import (
+    MIN_CONCRETE_COVER_IN,
+    REBAR_PROPERTIES,
+    ConcreteCoverExposure,
+    ConcreteElementExposure,
+    RebarProperties,
+    WeatheringExposure,
     calculate_development_length,
+    calculate_hooked_development_length,
     calculate_one_way_shear_capacity,
     calculate_required_flexural_steel_area,
     calculate_two_way_shear_capacity,
+    get_min_concrete_cover_in,
+    get_min_concrete_strength_psi,
+    validate_concrete_cover,
+    validate_concrete_strength,
     validate_minimum_reinforcement,
+    validate_prescriptive_monolithic_footing_rebar,
 )
 from .constants import (
     DEFAULT_ASCE_EDITION,
@@ -31,10 +43,42 @@ from .dead_loads import (
 )
 from .foundations import (
     DEFAULT_ALLOWABLE_BEARING_PRESSURE,
+    IBC_COMMERCIAL_VAPOR_RETARDER_THICKNESS_MIL,
+    MAX_ANCHOR_BOLT_END_DISTANCE_IN,
+    MAX_ANCHOR_BOLT_SPACING_HIGH_DEMAND_IN,
+    MAX_ANCHOR_BOLT_SPACING_STANDARD_IN,
+    MAX_GRANULAR_BASE_AGGREGATE_IN,
+    MIN_ANCHOR_BOLT_DIAMETER_IN,
+    MIN_ANCHOR_BOLT_EMBEDMENT_IN,
+    MIN_ANCHOR_BOLT_END_DISTANCE_IN,
+    MIN_ANCHOR_BOLTS_PER_PLATE_PIECE,
+    MIN_EXTERIOR_FOOTING_DEPTH_IN,
+    MIN_FOOTING_PROJECTION_IN,
+    MIN_FOOTING_THICKNESS_IN,
+    MIN_FOOTING_WIDTH_IN,
+    MIN_GRANULAR_BASE_THICKNESS_IN,
+    MIN_RADON_AGGREGATE_THICKNESS_IN,
+    MIN_SEISMIC_PLATE_WASHER_THICKNESS_IN,
+    MIN_SEISMIC_PLATE_WASHER_WIDTH_IN,
+    MIN_SLAB_THICKNESS_IN,
+    MIN_VAPOR_RETARDER_LAP_IN,
+    MIN_VAPOR_RETARDER_THICKNESS_MIL,
     SoilClass,
     get_allowable_bearing_pressure,
+    get_max_prescriptive_anchor_bolt_spacing_in,
+    get_prescriptive_footing_dimensions,
     get_presumptive_soil_properties,
     validate_bearing_pressure,
+    validate_footing_depth,
+    validate_granular_base,
+    validate_minimum_footing_dimensions,
+    validate_passive_radon_subslab,
+    validate_prescriptive_anchor_bolt_dimensions,
+    validate_prescriptive_anchor_bolt_layout,
+    validate_prescriptive_footing_dimensions,
+    validate_prescriptive_seismic_plate_washer,
+    validate_slab_thickness,
+    validate_vapor_retarder,
 )
 from .live_loads import (
     LiveLoadUse,
@@ -102,4 +146,9 @@ from .wind import (
     validate_envelope_load_case,
     validate_exposure_category,
     validate_wind_procedure,
+)
+from .wood import (
+    ACCEPTABLE_SILL_PLATE_USE_CATEGORIES,
+    AwpaUseCategory,
+    validate_sill_plate_decay_protection,
 )

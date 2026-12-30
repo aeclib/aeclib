@@ -4,12 +4,20 @@ import pytest
 
 from aeclib.core import ComplianceStatus
 from aeclib.us.structural.concrete import (
+    ConcreteCoverExposure,
+    ConcreteElementExposure,
+    WeatheringExposure,
     calculate_development_length,
     calculate_hooked_development_length,
     calculate_one_way_shear_capacity,
     calculate_required_flexural_steel_area,
     calculate_two_way_shear_capacity,
+    get_min_concrete_cover_in,
+    get_min_concrete_strength_psi,
+    validate_concrete_cover,
+    validate_concrete_strength,
     validate_minimum_reinforcement,
+    validate_prescriptive_monolithic_footing_rebar,
 )
 
 
@@ -171,3 +179,133 @@ def test_calculate_hooked_development_length():
     # Unsupported bar size
     with pytest.raises(ValueError, match="Unsupported bar size"):
         calculate_hooked_development_length(2, 60000, 3000)
+
+
+def test_concrete_cover():
+    assert get_min_concrete_cover_in(ConcreteCoverExposure.CAST_AGAINST_EARTH) == 3.0
+    assert get_min_concrete_cover_in(ConcreteCoverExposure.EXPOSED_TO_EARTH_OR_WEATHER_NO6_PLUS) == 2.0
+    assert get_min_concrete_cover_in(ConcreteCoverExposure.EXPOSED_TO_EARTH_OR_WEATHER_NO5_OR_SMALLER) == 1.5
+
+    with pytest.raises(ValueError, match="Unknown concrete cover exposure"):
+        get_min_concrete_cover_in("invalid")
+
+    assert validate_concrete_cover(3.0).status == ComplianceStatus.PASS
+    assert validate_concrete_cover(2.5).status == ComplianceStatus.FAIL
+    assert (
+        validate_concrete_cover(2.0, exposure=ConcreteCoverExposure.EXPOSED_TO_EARTH_OR_WEATHER_NO6_PLUS).status
+        == ComplianceStatus.PASS
+    )
+
+
+def test_concrete_strength_commercial_vs_residential():
+    # Moderate foundation: 3000 psi commercial baseline vs 2500 psi residential
+    assert (
+        get_min_concrete_strength_psi(
+            weathering=WeatheringExposure.MODERATE,
+            element_exposure=ConcreteElementExposure.FOUNDATION_NOT_EXPOSED,
+            is_residential=False,
+        )
+        == 3000.0
+    )
+    assert (
+        get_min_concrete_strength_psi(
+            weathering=WeatheringExposure.MODERATE,
+            element_exposure=ConcreteElementExposure.FOUNDATION_NOT_EXPOSED,
+            is_residential=True,
+        )
+        == 2500.0
+    )
+
+    # 2500 psi fails commercial moderate foundation, passes residential moderate foundation
+    assert (
+        validate_concrete_strength(
+            2500.0,
+            weathering=WeatheringExposure.MODERATE,
+            element_exposure=ConcreteElementExposure.FOUNDATION_NOT_EXPOSED,
+            is_residential=False,
+        ).status
+        == ComplianceStatus.FAIL
+    )
+    assert (
+        validate_concrete_strength(
+            2500.0,
+            weathering=WeatheringExposure.MODERATE,
+            element_exposure=ConcreteElementExposure.FOUNDATION_NOT_EXPOSED,
+            is_residential=True,
+        ).status
+        == ComplianceStatus.PASS
+    )
+
+    # Severe exterior slab: 5000 psi commercial vs 3500 psi residential
+    assert (
+        get_min_concrete_strength_psi(
+            weathering=WeatheringExposure.SEVERE,
+            element_exposure=ConcreteElementExposure.EXTERIOR_SLAB_OR_GARAGE,
+            is_residential=False,
+        )
+        == 5000.0
+    )
+    assert (
+        get_min_concrete_strength_psi(
+            weathering=WeatheringExposure.SEVERE,
+            element_exposure=ConcreteElementExposure.EXTERIOR_SLAB_OR_GARAGE,
+            is_residential=True,
+        )
+        == 3500.0
+    )
+
+    with pytest.raises(ValueError, match="Unknown concrete element exposure"):
+        get_min_concrete_strength_psi(element_exposure="invalid")
+
+    with pytest.raises(ValueError, match="Unknown weathering exposure"):
+        get_min_concrete_strength_psi(weathering="invalid")
+
+
+def test_prescriptive_monolithic_footing_rebar():
+    # SDC A-C not applicable
+    assert validate_prescriptive_monolithic_footing_rebar("B").status == ComplianceStatus.NOT_APPLICABLE
+    assert validate_prescriptive_monolithic_footing_rebar("C").status == ComplianceStatus.NOT_APPLICABLE
+
+    # SDC D0-D2 / D-F option 1: 1-#4 top and 1-#4 bottom
+    assert (
+        validate_prescriptive_monolithic_footing_rebar(
+            "D1",
+            top_bar_count=1,
+            top_bar_size=4,
+            bottom_bar_count=1,
+            bottom_bar_size=4,
+        ).status
+        == ComplianceStatus.PASS
+    )
+
+    # Option 2: 1-#5 or 2-#4 in middle third
+    assert (
+        validate_prescriptive_monolithic_footing_rebar("D2", middle_third_bar_count=1, middle_third_bar_size=5).status
+        == ComplianceStatus.PASS
+    )
+    assert (
+        validate_prescriptive_monolithic_footing_rebar("D", middle_third_bar_count=2, middle_third_bar_size=4).status
+        == ComplianceStatus.PASS
+    )
+
+    # Insufficient reinforcement in SDC D0
+    assert (
+        validate_prescriptive_monolithic_footing_rebar(
+            "D0",
+            top_bar_count=1,
+            top_bar_size=3,
+            bottom_bar_count=1,
+            bottom_bar_size=4,
+        ).status
+        == ComplianceStatus.FAIL
+    )
+    assert (
+        validate_prescriptive_monolithic_footing_rebar("D1", middle_third_bar_count=1, middle_third_bar_size=4).status
+        == ComplianceStatus.FAIL
+    )
+
+    with pytest.raises(ValueError, match="Unknown seismic design category"):
+        validate_prescriptive_monolithic_footing_rebar("Z")
+
+    with pytest.raises(ValueError, match="Unsupported bar size"):
+        validate_prescriptive_monolithic_footing_rebar("D1", top_bar_count=1, top_bar_size=2)
